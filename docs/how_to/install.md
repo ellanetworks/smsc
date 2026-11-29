@@ -31,8 +31,8 @@ Choose one of the installation methods below.
     Download and extract Ella SMSC (replace `amd64` with `arm64` on arm64 hosts):
 
     ```shell
-    curl -L https://github.com/ellanetworks/smsc/releases/download/v0.1.2/ella-smsc-v0.1.2-linux-amd64.tar.gz | tar xz
-    cd ella-smsc-v0.1.2-linux-amd64
+    curl -L https://github.com/ellanetworks/smsc/releases/latest/download/ella-smsc-linux-amd64.tar.gz | tar xz
+    cd ella-smsc-linux-amd64
     ```
 
     Configure Ella SMSC:
