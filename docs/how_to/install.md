@@ -44,7 +44,7 @@ Choose one of the installation methods below.
     Start Ella SMSC:
 
     ```shell
-    sudo ./smsc --config smsc.yaml
+    ./smsc --config smsc.yaml
     ```
 
 === "Source"

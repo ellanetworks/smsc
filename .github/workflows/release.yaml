@@ -52,6 +52,12 @@ jobs:
       release: true
       artifact: ellasmsc-ubi-image
       tag-suffix: -ubi
+  image-scan:
+    needs: [image-publish]
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/image-scan.yaml
   chart-publish:
     needs: [chart-lint, image-publish]
     permissions:
