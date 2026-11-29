@@ -34,15 +34,16 @@ The **Diameter** page shows no connected peers yet.
 
 ## 3. Connect Ella Core
 
-In the Ella Core UI, go to **Operator** and scroll to the **SMS** section.
+In the Ella Core UI, go to **Integrations** and open the **SMS** tab.
 
-Click **Add Service Center** and set:
+Click **Add SMSC** and set:
 
+- **Name**: `smsc`
+- **Service Centre Addresses**: `+15550000000`
 - **Address**: `127.0.0.1`
-- **Numbers**: `+15550000000`
-- **Diameter Identity**: the **Host** of Ella SMSC's **Diameter** page, e.g. `smsc-013c0a7ca824.node.epc.mnc001.mcc001.3gppnetwork.org`
+- **Origin-Host**: the **Host** of Ella SMSC's **Diameter** page, e.g. `smsc-013c0a7ca824.node.epc.mnc001.mcc001.3gppnetwork.org`
 
-Click **Add**. The service center shows **Connected**.
+Click **Add**. The SMSC shows **Connected**.
 
 In the Ella SMSC UI, go to **Diameter**. Under **Connected Peers**, Ella Core shows **open**, with **HSS** set to **yes**.
 

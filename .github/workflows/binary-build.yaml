@@ -59,8 +59,7 @@ jobs:
       - name: Package the tarball
         id: package
         run: |
-          version="$(cat version/VERSION)"
-          name="ella-smsc-${version}-linux-${ARCH}"
+          name="ella-smsc-linux-${ARCH}"
           mkdir -p "dist/${name}"
           cp smsc LICENSE smsc.yaml "dist/${name}/"
           tar -C dist -czf "${name}.tar.gz" "${name}"

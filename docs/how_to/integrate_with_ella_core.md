@@ -18,7 +18,7 @@ The examples use these values:
 | `10.3.0.7` | Ella SMSC's Diameter address |
 | `001` / `01` | Ella Core's MCC and MNC |
 | `+15550000000` | Ella SMSC's service centre address |
-| `+15550001111` | Ella Core's SMS number |
+| `+15550001111` | Ella Core's serving node number |
 
 ## 1. Set the Diameter address
 
@@ -41,18 +41,18 @@ Go to the **Diameter** page and note the **Host**, e.g. `smsc-013c0a7ca824.node.
 
 ## 3. Add Ella SMSC to Ella Core
 
-In the Ella Core UI, go to **Operator** and scroll to the **SMS** section:
+In the Ella Core UI, go to **Integrations** and open the **SMS** tab:
 
-- Check that **SMS Number** is set, e.g. `+15550001111`, Ella Core's default.
-- Click **Add Service Center**, enter:
+- Check that **Serving Node Number** is set, e.g. `+15550001111`, Ella Core's default.
+- Click **Add SMSC**, enter:
     - **Name**: `smsc`
-    - **Numbers**: `+15550000000`
+    - **Service Centre Addresses**: `+15550000000`
     - **Address**: Ella SMSC's Diameter address or host name, e.g. `10.3.0.7`
-    - **Diameter Identity**: the **Host** of step 2.
-- For every other Ella SMSC node, click **Add Node**, and enter its address or host name, and its **Diameter Host** from the **Cluster** page.
+    - **Origin-Host**: the **Host** of step 2.
+- For every other Ella SMSC node, click **Add Diameter Peer**, and enter its address or host name, and its **Diameter Host** from the **Cluster** page as its **Origin-Host**.
 - Click **Add**.
 
-The service center shows **Connected**.
+The SMSC shows **Connected**.
 
 ## 4. Give subscribers an MSISDN
 
