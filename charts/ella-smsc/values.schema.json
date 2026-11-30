@@ -285,7 +285,46 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Create a NetworkPolicy that admits the API, Diameter and SMPP from anywhere, and the cluster port from the other pods only."
+          "description": "Create a NetworkPolicy that admits the API, Diameter and SMPP from the peers in their `from` lists, or from anywhere when a list is empty, and the cluster port from the other pods only."
+        },
+        "api": {
+          "type": "object",
+          "description": "API ingress rule of the NetworkPolicy.",
+          "properties": {
+            "from": {
+              "type": "array",
+              "description": "NetworkPolicyPeers admitted to the API port. Empty admits any source.",
+              "items": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "diameter": {
+          "type": "object",
+          "description": "Diameter ingress rule of the NetworkPolicy.",
+          "properties": {
+            "from": {
+              "type": "array",
+              "description": "NetworkPolicyPeers admitted to the Diameter port. Empty admits any source.",
+              "items": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "smpp": {
+          "type": "object",
+          "description": "SMPP ingress rule of the NetworkPolicy.",
+          "properties": {
+            "from": {
+              "type": "array",
+              "description": "NetworkPolicyPeers admitted to the SMPP port. Empty admits any source.",
+              "items": {
+                "type": "object"
+              }
+            }
+          }
         }
       }
     },

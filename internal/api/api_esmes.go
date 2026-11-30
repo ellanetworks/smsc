@@ -214,6 +214,8 @@ func UpdateESME(a *auth) http.Handler {
 			return
 		}
 
+		before := e
+
 		routes := params.Routes
 		if routes == nil {
 			routes = e.Routes
@@ -259,7 +261,7 @@ func UpdateESME(a *auth) http.Handler {
 		}
 
 		p, _ := PrincipalFrom(r.Context())
-		a.audit(r, "update_esme", p.Email, esmeAudit("updated", e, ""))
+		a.audit(r, "update_esme", p.Email, esmeChanges(before, e, params.Password != nil))
 
 		u, err := cfg.Auth.GetUserByID(r.Context(), e.UserID)
 		if err != nil {
@@ -421,6 +423,28 @@ func esmeAudit(verb string, e db.ESME, user string) string {
 	}
 
 	return out
+}
+
+func esmeChanges(before, after db.ESME, passwordSet bool) string {
+	var changed []string
+
+	if !slices.Equal(before.AllowedNetworks, after.AllowedNetworks) {
+		changed = append(changed, fmt.Sprintf("allowed networks from %v to %v", before.AllowedNetworks, after.AllowedNetworks))
+	}
+
+	if !slices.Equal(before.Routes, after.Routes) {
+		changed = append(changed, fmt.Sprintf("routes from %v to %v", before.Routes, after.Routes))
+	}
+
+	if passwordSet {
+		changed = append(changed, "password set")
+	}
+
+	if len(changed) == 0 {
+		return fmt.Sprintf("ESME %q saved unchanged", after.SystemID)
+	}
+
+	return fmt.Sprintf("ESME %q updated: %s", after.SystemID, strings.Join(changed, ", "))
 }
 
 func esmeResponse(cfg Config, e db.ESME, email string) ESME {

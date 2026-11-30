@@ -6,7 +6,7 @@ description: RESTful API reference for logging in to Ella SMSC.
 
 ## Log In
 
-This path returns an access token, and sets the session cookie, `smsc_session`, or `__Host-smsc_session` over TLS, valid for 30 days. A user has at most 10 sessions.
+This path returns an access token, and sets the session cookie, `smsc_session`, or `__Host-smsc_session` over TLS, valid for 30 days. A user has at most 10 sessions. The session of the cookie it replaces ends.
 
 | Method | Path                 |
 | ------ | -------------------- |
@@ -101,7 +101,7 @@ This path redirects the browser to the identity provider.
 
 ## Return From the Identity Provider
 
-This path is the redirect URL. On success, it sets the session cookie and redirects to `/`. Otherwise, it redirects to `/login?error=<error>`.
+This path is the redirect URL. On success, it sets the session cookie, ends the session of the cookie it replaces, and redirects to `/`. Otherwise, it redirects to `/login?error=<error>`.
 
 | Method | Path                         |
 | ------ | ---------------------------- |

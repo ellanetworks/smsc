@@ -16,6 +16,8 @@ const (
 	MaxSequence = 0x7FFFFFFF
 )
 
+const eagerBody = 4096
+
 // SMPP 3.4 section 3.1
 const (
 	maxSystemID       = 16
@@ -105,13 +107,28 @@ func ReadPDU(r io.Reader) (Header, []byte, error) {
 		return h, nil, err
 	}
 
-	body := make([]byte, h.Length-HeaderLength)
-	if _, err := io.ReadFull(r, body); err != nil {
-		if errors.Is(err, io.EOF) {
-			err = io.ErrUnexpectedEOF
+	n := int(h.Length - HeaderLength)
+
+	if n <= eagerBody {
+		body := make([]byte, n)
+		if _, err := io.ReadFull(r, body); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+
+			return h, nil, err
 		}
 
+		return h, body, nil
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r, int64(n)))
+	if err != nil {
 		return h, nil, err
+	}
+
+	if len(body) < n {
+		return h, nil, io.ErrUnexpectedEOF
 	}
 
 	return h, body, nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -31,6 +32,7 @@ type Cluster interface {
 
 const (
 	defaultTokenTTL = 30 * time.Minute
+	maxTTLSeconds   = math.MaxInt64 / int(time.Second)
 	maxJoinBody     = 16 << 10
 )
 
@@ -95,7 +97,7 @@ func clusterError(w http.ResponseWriter, r *http.Request, cfg Config, message st
 	case errors.Is(err, db.ErrNotFound):
 		writeError(w, r, http.StatusNotFound, "Member not found", err, cfg.Logger)
 	case errors.Is(err, cluster.ErrJoinUnavailable):
-		writeError(w, r, http.StatusBadGateway, err.Error(), err, cfg.Logger)
+		writeError(w, r, http.StatusBadGateway, cluster.ErrJoinUnavailable.Error(), err, cfg.Logger)
 	case errors.Is(err, cluster.ErrNotDrained), errors.Is(err, cluster.ErrQuorum), errors.Is(err, cluster.ErrLastMember):
 		writeError(w, r, http.StatusConflict, err.Error(), err, cfg.Logger)
 	case errors.Is(err, cluster.ErrRemoved):
@@ -146,7 +148,7 @@ func CreateJoinToken(a *auth) http.Handler {
 
 		ttl := defaultTokenTTL
 		if params.TTLSeconds != 0 {
-			ttl = time.Duration(params.TTLSeconds) * time.Second
+			ttl = time.Duration(min(max(params.TTLSeconds, -maxTTLSeconds), maxTTLSeconds)) * time.Second
 		}
 
 		token, err := cfg.Cluster.MintToken(r.Context(), ttl)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -19,6 +20,9 @@ const (
 	ALPNJoin = "smsc-join/1"
 
 	handshakeTimeout = 10 * time.Second
+
+	maxPendingConns        = 512
+	maxPendingConnsPerAddr = 16
 )
 
 type Pins func(fingerprint string) (nodeID string, ok bool)
@@ -45,6 +49,11 @@ type Listener struct {
 	fenced   map[*tls.Conn]bool
 	closed   bool
 	wg       sync.WaitGroup
+
+	maxPending        int
+	maxPendingPerAddr int
+	pending           int
+	pendingFrom       map[netip.Prefix]int
 }
 
 func New(cfg Config) *Listener {
@@ -54,6 +63,7 @@ func New(cfg Config) *Listener {
 
 	l := &Listener{
 		cfg: cfg, handlers: map[string]func(net.Conn){}, conns: map[*tls.Conn]string{}, fenced: map[*tls.Conn]bool{},
+		maxPending: maxPendingConns, maxPendingPerAddr: maxPendingConnsPerAddr, pendingFrom: map[netip.Prefix]int{},
 	}
 	l.tls = &tls.Config{
 		MinVersion: tls.VersionTLS13,
@@ -175,17 +185,79 @@ func (l *Listener) accept(ln net.Listener) {
 
 		delay = 5 * time.Millisecond
 
-		l.wg.Go(func() { l.serve(conn) })
+		a, ok := l.admit(conn)
+		if !ok {
+			l.cfg.Logger.Debug("cluster connection refused: too many connections in the handshake",
+				slog.String("remote", conn.RemoteAddr().String()))
+
+			_ = conn.Close()
+
+			continue
+		}
+
+		l.wg.Go(func() { l.serve(conn, a) })
 	}
 }
 
-func (l *Listener) serve(raw net.Conn) {
+type admission struct {
+	l    *Listener
+	from netip.Prefix
+	once sync.Once
+}
+
+func (a *admission) release() {
+	a.once.Do(func() {
+		a.l.mu.Lock()
+		defer a.l.mu.Unlock()
+
+		a.l.pending--
+
+		if a.l.pendingFrom[a.from]--; a.l.pendingFrom[a.from] <= 0 {
+			delete(a.l.pendingFrom, a.from)
+		}
+	})
+}
+
+func (l *Listener) admit(c net.Conn) (*admission, bool) {
+	from := sourcePrefix(c.RemoteAddr())
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.pending >= l.maxPending || l.pendingFrom[from] >= l.maxPendingPerAddr {
+		return nil, false
+	}
+
+	l.pending++
+	l.pendingFrom[from]++
+
+	return &admission{l: l, from: from}, true
+}
+
+func sourcePrefix(addr net.Addr) netip.Prefix {
+	ta, ok := addr.(*net.TCPAddr)
+	if !ok {
+		return netip.Prefix{}
+	}
+
+	ip := ta.AddrPort().Addr().Unmap().WithZone("")
+	if ip.Is4() {
+		return netip.PrefixFrom(ip, 32)
+	}
+
+	p, _ := ip.Prefix(64)
+
+	return p
+}
+
+func (l *Listener) serve(raw net.Conn, a *admission) {
 	conn := tls.Server(raw, l.tls)
 
 	ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
 	err := conn.HandshakeContext(ctx)
 
 	cancel()
+	a.release()
 
 	if err != nil {
 		l.cfg.Logger.Debug("cluster handshake failed", slog.String("remote", raw.RemoteAddr().String()),

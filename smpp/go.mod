@@ -1,6 +1,6 @@
 module github.com/ellanetworks/smsc/smpp
 
-go 1.27.3
+go 1.27.4
 
 require github.com/linxGnu/gosmpp v0.3.1
 

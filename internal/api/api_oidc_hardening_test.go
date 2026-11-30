@@ -315,8 +315,12 @@ func TestOIDCProviderRedirects(t *testing.T) {
 	}
 
 	code, msg = a.enableOIDC(t, other.issuer, other.ca())
-	if code != http.StatusBadGateway || len(msg) > 300 {
-		t.Fatalf("discovery of a failing provider = %d, %d bytes of message", code, len(msg))
+	if code != http.StatusBadGateway || strings.Contains(msg, "INTERNAL-ONLY-SECRET") || !strings.Contains(msg, "HTTP 500") {
+		t.Fatalf("discovery of a failing provider = %d %q", code, msg)
+	}
+
+	if !strings.Contains(a.logs.String(), "INTERNAL-ONLY-SECRET") {
+		t.Fatal("the server log does not carry the body of the failed discovery")
 	}
 }
 

@@ -151,7 +151,7 @@ Choose one of the installation methods below.
     kubectl label namespace ella pod-security.kubernetes.io/enforce=restricted
     ```
 
-    Create the encryption key, and keep a copy of it, apart from the backups:
+    Create the encryption key:
 
     ```shell
     kubectl create secret generic ella-smsc-encryption -n ella --from-literal=key="$(openssl rand -base64 32)"

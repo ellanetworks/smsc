@@ -28,10 +28,11 @@ func newFakeConn() *fakeConn {
 }
 
 func (c *fakeConn) Deliver(_ context.Context, d *smpp.DeliverSM) (smpp.CommandStatus, error) {
+	answer := c.answer
 	c.got <- d
 
-	if c.answer != nil {
-		return c.answer(d)
+	if answer != nil {
+		return answer(d)
 	}
 
 	return smpp.StatusOK, nil
@@ -111,7 +112,13 @@ func (e *testEnv) bindAnswering(
 ) *fakeConn {
 	conn := newFakeConn()
 	conn.answer = answer
-	e.service.attach(&Session{ID: id, ESME: esme, UserID: esme.UserID, BindType: kind}, conn)
+
+	e.service.init()
+	e.service.mu.Lock()
+	epoch := e.service.epoch
+	e.service.mu.Unlock()
+
+	e.service.attach(&Session{ID: id, ESME: esme, UserID: esme.UserID, BindType: kind, epoch: epoch}, conn)
 
 	return conn
 }

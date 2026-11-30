@@ -51,7 +51,6 @@ type Discovery struct {
 	SigningAlgorithms       []string
 	TokenEndpointAuthMethod string
 	Keys                    int
-	PKCE                    bool
 	IssuerParameter         bool
 }
 
@@ -74,7 +73,6 @@ type metadata struct {
 	ResponseTypes         []string `json:"response_types_supported"`
 	SigningAlgorithms     []string `json:"id_token_signing_alg_values_supported"`
 	TokenEndpointAuth     []string `json:"token_endpoint_auth_methods_supported"`
-	CodeChallengeMethods  []string `json:"code_challenge_methods_supported"`
 	IssuerParameter       bool     `json:"authorization_response_iss_parameter_supported"`
 }
 
@@ -127,6 +125,46 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 
 func (b *limitedBody) Close() error {
 	return b.body.Close()
+}
+
+const maxStatusBody = 300
+
+type StatusError struct {
+	Status string
+	Body   string
+}
+
+func (e *StatusError) Error() string { return "HTTP " + e.Status }
+
+type statusTransport struct {
+	next http.RoundTripper
+}
+
+func (t statusTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err != nil || resp.StatusCode == http.StatusOK {
+		return resp, err
+	}
+
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.Header.Get("Location") != "" {
+		_ = resp.Body.Close()
+		resp.Body = http.NoBody
+
+		return resp, nil
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxStatusBody))
+
+	return nil, &StatusError{Status: resp.Status, Body: string(body)}
+}
+
+func withoutBodies(c *http.Client) *http.Client {
+	out := *c
+	out.Transport = statusTransport{next: c.Transport}
+
+	return &out
 }
 
 func HTTPClient(caCertificate string) (*http.Client, error) {
@@ -193,7 +231,7 @@ func Discover(ctx context.Context, issuer, caCertificate string) (Discovery, err
 }
 
 func discover(ctx context.Context, client *http.Client, issuer string) (*gooidc.Provider, Discovery, error) {
-	provider, err := gooidc.NewProvider(gooidc.ClientContext(ctx, client), issuer)
+	provider, err := gooidc.NewProvider(gooidc.ClientContext(ctx, withoutBodies(client)), issuer)
 	if err != nil {
 		return nil, Discovery{}, fmt.Errorf("%w: discovery: %w", ErrProvider, err)
 	}
@@ -267,7 +305,6 @@ func (m metadata) check(issuer string) (Discovery, error) {
 		JWKSURI:                 m.JWKSURI,
 		SigningAlgorithms:       algorithms,
 		TokenEndpointAuthMethod: authMethod,
-		PKCE:                    slices.Contains(m.CodeChallengeMethods, "S256"),
 		IssuerParameter:         m.IssuerParameter,
 	}, nil
 }

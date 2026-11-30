@@ -284,11 +284,7 @@ func (m *keyManager) unlockWithKey(ctx context.Context, st db.EncryptionKeys, di
 }
 
 func (m *keyManager) fail(st db.EncryptionKeys, fingerprint string, err error) error {
-	if errors.Is(err, encryption.ErrPINRejected) {
-		m.mu.Lock()
-		m.rejected = fmt.Errorf("%w: fix the PIN and restart Ella SMSC", err)
-		m.mu.Unlock()
-	}
+	m.rejectPIN(err)
 
 	id, idErr := m.keys.KeyringID()
 	if idErr == nil && bytes.Equal(id, st.KeyringID) {
@@ -379,6 +375,16 @@ func (m *keyManager) setDetail(err error) {
 	defer m.mu.Unlock()
 
 	m.status.Detail = err.Error()
+}
+
+func (m *keyManager) rejectPIN(err error) {
+	if !errors.Is(err, encryption.ErrPINRejected) {
+		return
+	}
+
+	m.mu.Lock()
+	m.rejected = fmt.Errorf("%w: fix the PIN and restart Ella SMSC", err)
+	m.mu.Unlock()
 }
 
 func (m *keyManager) rejectedErr() error {

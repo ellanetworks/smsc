@@ -85,7 +85,7 @@ func CreatePeer(a *auth) http.Handler {
 		}
 
 		principal, _ := PrincipalFrom(r.Context())
-		a.audit(r, "create_diameter_peer", principal.Email, fmt.Sprintf("Diameter peer %d created", p.ID))
+		a.audit(r, "create_diameter_peer", principal.Email, fmt.Sprintf("Diameter peer %d created: %s", p.ID, peerAudit(p)))
 		writeResponse(w, r, peerResponse(p), http.StatusCreated, cfg.Logger)
 	})
 }
@@ -105,17 +105,19 @@ func UpdatePeer(a *auth) http.Handler {
 		}
 
 		p.ID = id
+		before, _ := findPeer(cfg, id)
 
 		if !peerSaved(w, r, cfg.Settings.UpdatePeer(r.Context(), p), cfg, "update") {
 			return
 		}
 
-		principal, _ := PrincipalFrom(r.Context())
-		a.audit(r, "update_diameter_peer", principal.Email, fmt.Sprintf("Diameter peer %d updated", id))
-
 		if stored, ok := findPeer(cfg, id); ok {
 			p = stored
 		}
+
+		principal, _ := PrincipalFrom(r.Context())
+		a.audit(r, "update_diameter_peer", principal.Email, fmt.Sprintf("Diameter peer %d updated from %s to %s", id,
+			peerAudit(before), peerAudit(p)))
 
 		writeResponse(w, r, peerResponse(p), http.StatusOK, cfg.Logger)
 	})
@@ -130,12 +132,14 @@ func DeletePeer(a *auth) http.Handler {
 			return
 		}
 
+		before, _ := findPeer(cfg, id)
+
 		if !peerSaved(w, r, cfg.Settings.DeletePeer(r.Context(), id), cfg, "delete") {
 			return
 		}
 
 		principal, _ := PrincipalFrom(r.Context())
-		a.audit(r, "delete_diameter_peer", principal.Email, fmt.Sprintf("Diameter peer %d deleted", id))
+		a.audit(r, "delete_diameter_peer", principal.Email, fmt.Sprintf("Diameter peer %d deleted: %s", id, peerAudit(before)))
 		writeResponse(w, r, SuccessResponse{Message: "Peer deleted successfully"}, http.StatusOK, cfg.Logger)
 	})
 }
@@ -261,6 +265,12 @@ func peerResponse(p settings.Peer) Peer {
 	}
 
 	return resp
+}
+
+func peerAudit(p settings.Peer) string {
+	out, _ := json.Marshal(peerResponse(p))
+
+	return string(out)
 }
 
 func withStatus(cfg Config, p Peer) Peer {

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/ellanetworks/smsc/internal/api"
 	"github.com/ellanetworks/smsc/internal/db"
@@ -262,12 +263,15 @@ func TestSecurityHeaders(t *testing.T) {
 		request(http.MethodGet, "/api/v1/status", "", ""),
 		request(http.MethodGet, "/api/v1/messages", "", ""),
 		request(http.MethodGet, "/api/v1/messages", "", a.token),
+		request(http.MethodGet, "/api/v1/metrics", "", ""),
+		request(http.MethodGet, "/api/v1/openapi.yaml", "", ""),
+		request(http.MethodGet, "/api/v1/unknown", "", ""),
 	} {
 		h := serve(a.handler, req).Header()
 
 		for name, want := range map[string]string{
 			"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
-			"Strict-Transport-Security": "",
+			"Strict-Transport-Security": "", "Cache-Control": "no-store",
 		} {
 			if got := h.Get(name); got != want {
 				t.Errorf("%s %s: %s = %q, want %q", req.Method, req.URL, name, got, want)
@@ -277,6 +281,16 @@ func TestSecurityHeaders(t *testing.T) {
 
 	cfg := testConfig(t, openStore(t))
 	cfg.SecureCookie = true
+	cfg.Frontend = fstest.MapFS{
+		"index.html":         {Data: []byte("<html></html>")},
+		"assets/index-a1.js": {Data: []byte("console.log(1)")},
+	}
+
+	for path, want := range map[string]string{"/": "", "/assets/index-a1.js": "public, max-age=31536000, immutable"} {
+		if got := serve(api.NewHandler(cfg), request(http.MethodGet, path, "", "")).Header().Get("Cache-Control"); got != want {
+			t.Errorf("GET %s: Cache-Control = %q, want %q", path, got, want)
+		}
+	}
 
 	if got := serve(api.NewHandler(cfg), request(http.MethodGet, "/api/v1/status", "", "")).Header().
 		Get("Strict-Transport-Security"); got != "max-age=31536000" {

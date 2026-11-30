@@ -733,3 +733,140 @@ func TestStopDuringTLSHandshake(t *testing.T) {
 		})
 	}
 }
+
+func dialIdle(t *testing.T, addr string) net.Conn {
+	t.Helper()
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = conn.Close() })
+
+	return conn
+}
+
+func closedByServer(t *testing.T, conn net.Conn) bool {
+	t.Helper()
+
+	_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+
+	_, err := conn.Read(make([]byte, 1))
+
+	var ne net.Error
+
+	return err != nil && (!errors.As(err, &ne) || !ne.Timeout())
+}
+
+func (ts *testServer) pendingConns() int {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+
+	return ts.pending
+}
+
+func TestPendingConnLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mut  func(*ServerConfig)
+	}{
+		{"in all", func(cfg *ServerConfig) { cfg.MaxPendingConns = 2 }},
+		{"per address", func(cfg *ServerConfig) { cfg.MaxPendingConnsPerAddr = 2 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := newTestServer(t, tc.mut)
+
+			bound := newTestClient(t, ts.addr, nil)
+			waitBound(t, bound)
+			waitFor(t, "the bound session to free its slot", func() bool { return ts.pendingConns() == 0 })
+
+			first := dialIdle(t, ts.addr)
+			dialIdle(t, ts.addr)
+			waitFor(t, "two connections not bound", func() bool { return ts.pendingConns() == 2 })
+
+			if !closedByServer(t, dialIdle(t, ts.addr)) {
+				t.Fatal("a third connection not bound was kept")
+			}
+
+			_ = first.Close()
+
+			waitFor(t, "the closed connection to free its slot", func() bool { return ts.pendingConns() == 1 })
+
+			waitBound(t, newTestClient(t, ts.addr, nil))
+		})
+	}
+}
+
+type failingListener struct {
+	net.Listener
+	failures atomic.Int32
+}
+
+func (l *failingListener) Accept() (net.Conn, error) {
+	if l.failures.Add(-1) >= 0 {
+		return nil, &net.OpError{Op: "accept", Net: "tcp", Err: errors.New("too many open files")}
+	}
+
+	return l.Listener.Accept()
+}
+
+func TestServeRetriesAcceptErrors(t *testing.T) {
+	srv, err := NewServer(ServerConfig{
+		SystemID:     "EllaSMSC",
+		Authenticate: func(context.Context, BindRequest) BindOutcome { return BindOutcome{Status: StatusOK} },
+		Handler:      HandlerFunc(func(context.Context, *Session, Request) Response { return Response{} }),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	inner, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	l := &failingListener{Listener: inner}
+	l.failures.Store(3)
+
+	served := make(chan error, 1)
+
+	go func() { served <- srv.Serve(l) }()
+
+	waitBound(t, newTestClient(t, inner.Addr().String(), nil))
+
+	_ = srv.Close()
+
+	if err := <-served; !errors.Is(err, ErrServerClosed) {
+		t.Fatalf("Serve = %v", err)
+	}
+}
+
+func TestSessionInitTimerIncludesTLSHandshake(t *testing.T) {
+	cert := selfSigned(t)
+	ts := newTestServer(t, func(cfg *ServerConfig) {
+		cfg.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		cfg.Session.SessionInitTimeout = time.Second
+	})
+
+	conn := dialIdle(t, ts.addr)
+
+	time.Sleep(700 * time.Millisecond)
+
+	tc := tls.Client(conn, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec
+	if err := tc.HandshakeContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	handshaken := time.Now()
+
+	_ = tc.SetReadDeadline(time.Now().Add(2 * time.Second))
+
+	if _, err := tc.Read(make([]byte, 1)); err == nil {
+		t.Fatal("read from a connection that never bound")
+	}
+
+	if waited := time.Since(handshaken); waited > 600*time.Millisecond {
+		t.Fatalf("closed %v after the handshake, not when the session_init_timer from accept expired", waited)
+	}
+}

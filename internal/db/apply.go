@@ -282,6 +282,20 @@ func (d *DB) applyBatches(entries []Entry, batches []Batch) ([][]Result, Events,
 	return results, events, nil
 }
 
+func CheckCommands(cmds []Command, schema int) error {
+	for _, c := range cmds {
+		if _, ok := handlers[c.Type]; !ok || c.Version != 1 {
+			return fmt.Errorf("%w: unknown command type %d version %d", ErrInvalid, c.Type, c.Version)
+		}
+
+		if commandSchema(c.Type) > schema {
+			return ErrUpgradePending
+		}
+	}
+
+	return nil
+}
+
 func applyCommand(a *applyCtx, c Command) (Result, Events, error) {
 	ctx, tx := a.ctx, a.tx
 

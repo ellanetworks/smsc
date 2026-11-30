@@ -672,9 +672,9 @@ func (s *Session) handleBind(h Header, b *Bind) {
 		case d.err != nil:
 			log.ErrorContext(s.ctx, "failed to check an SMPP bind", slog.Any("error", d.err))
 		case d.reason != "":
-			log.InfoContext(s.ctx, "SMPP bind refused", slog.String("reason", d.reason))
+			log.DebugContext(s.ctx, "SMPP bind refused", slog.String("reason", d.reason))
 		default:
-			log.InfoContext(s.ctx, "SMPP bind refused")
+			log.DebugContext(s.ctx, "SMPP bind refused")
 		}
 
 		_ = s.respond(h, resp, d.status)

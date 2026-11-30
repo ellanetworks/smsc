@@ -744,3 +744,25 @@ func TestHelloTellsAMemberItWasRemoved(t *testing.T) {
 		return nil
 	})
 }
+
+func TestOnlyAMemberLeaderDisownsANode(t *testing.T) {
+	no := false
+	yes := true
+
+	for name, tt := range map[string]struct {
+		h    hello
+		want bool
+	}{
+		"member leader":         {hello{State: helloMember, Leader: true, ClusterID: "c", Member: &no}, true},
+		"forming leader":        {hello{State: helloForming, Leader: true, ClusterID: "c", Member: &no}, false},
+		"removed leader":        {hello{State: helloRemoved, Leader: true, ClusterID: "c", Member: &no}, false},
+		"follower":              {hello{State: helloMember, ClusterID: "c", Member: &no}, false},
+		"another cluster":       {hello{State: helloMember, Leader: true, ClusterID: "d", Member: &no}, false},
+		"still a member":        {hello{State: helloMember, Leader: true, ClusterID: "c", Member: &yes}, false},
+		"no membership verdict": {hello{State: helloMember, Leader: true, ClusterID: "c"}, false},
+	} {
+		if got := tt.h.disowns("c"); got != tt.want {
+			t.Errorf("%s: disowns = %v, want %v", name, got, tt.want)
+		}
+	}
+}

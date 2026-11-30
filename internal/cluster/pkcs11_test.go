@@ -92,3 +92,23 @@ func TestJoinRefusedWithoutTheClustersHSMKey(t *testing.T) {
 		})
 	}
 }
+
+func TestProbeStopsOnARejectedPIN(t *testing.T) {
+	enc := hsmEncryption(t, "cluster")
+	pin := enc.Key.PKCS11.PINFile
+
+	tok := softhsmtest.Open(t)
+	enc.Key.PKCS11.PINFile = tok.WrongPINFile(t)
+
+	m := newKeyManager(nil, enc)
+
+	if err := m.probeKey(); !errors.Is(err, encryption.ErrPINRejected) {
+		t.Fatalf("probe with a wrong PIN = %v", err)
+	}
+
+	enc.Key.PKCS11.PINFile = pin
+
+	if err := m.probeKey(); !errors.Is(err, encryption.ErrPINRejected) {
+		t.Fatalf("probe after a rejected PIN = %v, want the rejection", err)
+	}
+}

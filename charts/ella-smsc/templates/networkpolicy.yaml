@@ -1,4 +1,8 @@
 {{- if .Values.networkPolicy.enabled }}
+{{- $apiFrom := dig "api" "from" (list) .Values.networkPolicy }}
+{{- $diameterFrom := dig "diameter" "from" (list) .Values.networkPolicy }}
+{{- $smppFrom := dig "smpp" "from" (list) .Values.networkPolicy }}
+{{- $smppOpen := and .Values.smpp.enabled (not $smppFrom) }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -22,13 +26,42 @@ spec:
         - protocol: TCP
           port: tcp-cluster
     {{- end }}
+    {{- if or (not $apiFrom) (not $diameterFrom) $smppOpen }}
     - ports:
+        {{- if not $apiFrom }}
         - protocol: TCP
           port: http
+        {{- end }}
+        {{- if not $diameterFrom }}
         - protocol: SCTP
           port: sctp-diameter
-        {{- if .Values.smpp.enabled }}
+        {{- end }}
+        {{- if $smppOpen }}
         - protocol: TCP
           port: tcp-smpp
         {{- end }}
+    {{- end }}
+    {{- with $apiFrom }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: http
+    {{- end }}
+    {{- with $diameterFrom }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - protocol: SCTP
+          port: sctp-diameter
+    {{- end }}
+    {{- if .Values.smpp.enabled }}
+    {{- with $smppFrom }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: tcp-smpp
+    {{- end }}
+    {{- end }}
 {{- end }}

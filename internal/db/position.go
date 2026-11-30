@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/mattn/go-sqlite3"
 )
@@ -565,6 +566,10 @@ func StripSecrets(ctx context.Context, path string) error {
 		return err
 	}
 
+	if _, err := conn.ExecContext(ctx, `VACUUM`); err != nil {
+		return err
+	}
+
 	return conn.Close()
 }
 
@@ -619,4 +624,95 @@ func (d *DB) KeepClusterState(ctx context.Context, path string) (err error) {
 	}
 
 	return tx.Commit()
+}
+
+var ErrUnexpectedSchema = errors.New("unexpected schema")
+
+func CheckBackupSchema(ctx context.Context, path string, schema int) error {
+	if schema < baselineSchema || schema > len(migrations) {
+		return fmt.Errorf("%w: version %d", ErrUnexpectedSchema, schema)
+	}
+
+	backup, err := sql.Open("sqlite3", "file:"+path+"?mode=ro")
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = backup.Close() }()
+
+	var version int
+	if err := backup.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return err
+	}
+
+	if version != schema {
+		return fmt.Errorf("%w: the database is at version %d, the manifest says %d", ErrUnexpectedSchema, version, schema)
+	}
+
+	var integrity string
+	if err := backup.QueryRowContext(ctx, `PRAGMA integrity_check(1)`).Scan(&integrity); err != nil {
+		return err
+	}
+
+	if integrity != "ok" {
+		return fmt.Errorf("%w: integrity check: %s", ErrUnexpectedSchema, integrity)
+	}
+
+	expected, err := sql.Open("sqlite3", "file::memory:")
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = expected.Close() }()
+
+	expected.SetMaxOpenConns(1)
+
+	for i, m := range migrations[:schema] {
+		if _, err := expected.ExecContext(ctx, m); err != nil {
+			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+	}
+
+	want, err := schemaObjects(ctx, expected)
+	if err != nil {
+		return err
+	}
+
+	got, err := schemaObjects(ctx, backup)
+	if err != nil {
+		return err
+	}
+
+	if !slices.Equal(got, want) {
+		return fmt.Errorf("%w: its tables, indexes, views or triggers differ from version %d", ErrUnexpectedSchema, schema)
+	}
+
+	return nil
+}
+
+type schemaObject struct {
+	kind, name, table string
+	sql               sql.NullString
+}
+
+func schemaObjects(ctx context.Context, q querier) ([]schemaObject, error) {
+	rows, err := q.QueryContext(ctx, `SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name`)
+	if err != nil {
+		return nil, err
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	var out []schemaObject
+
+	for rows.Next() {
+		var o schemaObject
+		if err := rows.Scan(&o.kind, &o.name, &o.table, &o.sql); err != nil {
+			return nil, err
+		}
+
+		out = append(out, o)
+	}
+
+	return out, rows.Err()
 }

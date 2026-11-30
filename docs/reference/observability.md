@@ -101,6 +101,29 @@ Audit events are logs at level `info` with `msg` set to `audit event`.
 | `ip` | Address the request came from. |
 | `details` | What was done, in words. |
 
+| Action | Event |
+| --- | --- |
+| `initialize` | The first user was created. |
+| `auth_login` | A login with a password, successful or failed. |
+| `auth_oidc_login` | A login through the identity provider, successful or failed. A callback with no login in progress is not audited. |
+| `auth_logout` | A logout. |
+| `user_authentication` | A request with an invalid access token or API token. |
+| `create_user`, `update_user`, `delete_user` | A user was created, had its role changed, or was deleted. |
+| `update_user_password`, `delete_user_password` | A user's password was set or removed. |
+| `link_user_oidc`, `delete_user_oidc_link` | A user was linked to, or unlinked from, an account at the identity provider. |
+| `create_api_token`, `delete_api_token` | An API token was created or deleted. |
+| `create_esme`, `update_esme`, `delete_esme` | An ESME was created, updated or deleted. An update lists the changed allowed networks and routes, before and after, and whether a password was set. |
+| `create_diameter_peer`, `update_diameter_peer`, `delete_diameter_peer` | A Diameter peer was created, updated or deleted, with its host, addresses, port and routes, before and after for an update. |
+| `update_operator`, `update_delivery`, `update_retention` | The operator, delivery or retention settings were saved, with their values before and after. |
+| `update_oidc` | The single sign-on settings were saved, with the names of the changed fields. |
+| `read_message_content` | The content of a message was read. |
+| `backup` | The database was backed up. |
+| `restore` | A restore from a backup, successful or failed. |
+| `rotate_encryption_keys` | The encryption keys were rotated. |
+| `create_join_token` | A cluster join token was created. |
+| `join_cluster` | This node joined a cluster. |
+| `update_member`, `remove_member` | A cluster member was renamed or removed. |
+
 ## Dashboards
 
 Ella SMSC ships with a [Grafana](https://grafana.com/) dashboard. Import its JSON file from the repository.

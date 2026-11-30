@@ -79,7 +79,10 @@ See [Install](https://docs.ellanetworks.com/smsc/how_to/install/) and [Deploy a 
 | `ingress.host` | | Host name of the API and UI. Required when the Ingress is enabled. |
 | `ingress.annotations` | `{}` | Ingress annotations, e.g. for cert-manager. |
 | `ingress.tls` | `[]` | Ingress TLS entries, each with `secretName` and `hosts`. |
-| `networkPolicy.enabled` | `true` | Create a NetworkPolicy that admits the API, Diameter and SMPP from anywhere, and the cluster port from the other pods only. |
+| `networkPolicy.enabled` | `true` | Create a NetworkPolicy that admits the API, Diameter and SMPP from the peers in their `from` lists, or from anywhere when a list is empty, and the cluster port from the other pods only. |
+| `networkPolicy.api.from` | `[]` | NetworkPolicyPeers admitted to the API port `5010`. Empty admits any source. `helm test` and Prometheus scrapes reach this port. |
+| `networkPolicy.diameter.from` | `[]` | NetworkPolicyPeers admitted to the Diameter port `3868`. Empty admits any source. |
+| `networkPolicy.smpp.from` | `[]` | NetworkPolicyPeers admitted to the SMPP port `2775`, when `smpp.enabled` is `true`. Empty admits any source. |
 | `serviceMonitor.enabled` | `false` | Create a Prometheus Operator ServiceMonitor for `/api/v1/metrics` on the `<release>` Service. |
 | `serviceMonitor.interval` | `30s` | Scrape interval. |
 | `serviceMonitor.labels` | `{}` | Extra ServiceMonitor labels. |

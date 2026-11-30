@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,6 +88,43 @@ func TestJoinClusterErrorCodes(t *testing.T) {
 				t.Fatalf("join = %d %s, want %d", rec.Code, rec.Body.String(), tt.want)
 			}
 		})
+	}
+}
+
+func TestJoinClusterHidesDialErrors(t *testing.T) {
+	err := fmt.Errorf("%w: dial tcp 10.0.0.7:7000: connect: connection refused", cluster.ErrJoinUnavailable)
+
+	rec := serve(clusterHandler(t, err), request(http.MethodPost, "/api/v1/cluster/join", `{"token": "x"}`, ""))
+	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "10.0.0.7") ||
+		strings.Contains(rec.Body.String(), "refused") {
+		t.Fatalf("join = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+type ttlCluster struct {
+	fakeCluster
+	ttl *time.Duration
+}
+
+func (c ttlCluster) MintToken(_ context.Context, ttl time.Duration) (cluster.Token, error) {
+	*c.ttl = ttl
+	return cluster.Token{}, nil
+}
+
+func TestCreateJoinTokenTTLDoesNotOverflow(t *testing.T) {
+	var got time.Duration
+
+	cfg := testConfig(t, openStore(t))
+	cfg.Cluster = ttlCluster{ttl: &got}
+	h := api.NewHandler(cfg)
+	token := initialize(t, h)
+
+	for _, ttl := range []string{"18446747674", "-18446747674", "9223372036854775807", "-9223372036854775808"} {
+		serve(h, request(http.MethodPost, "/api/v1/cluster/tokens", `{"ttl_seconds": `+ttl+`}`, token))
+
+		if got >= pki.MinTokenTTL && got <= pki.MaxTokenTTL {
+			t.Errorf("ttl_seconds %s became %s, want a lifetime out of range", ttl, got)
+		}
 	}
 }
 

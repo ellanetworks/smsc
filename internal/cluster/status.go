@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -159,6 +160,12 @@ func fail(name, detail string) Check {
 	return Check{Name: name, Detail: detail}
 }
 
+func (n *Node) failWith(ctx context.Context, name, detail string, err error) Check {
+	n.cfg.Logger.WarnContext(ctx, "readiness check failed: "+detail, slog.String("check", name), slog.Any("error", err))
+
+	return fail(name, detail)
+}
+
 func (n *Node) Readiness(ctx context.Context, withCluster bool) []Check {
 	if r, _ := n.current(); r == nil {
 		checks := []Check{n.checkMember(), n.checkDatabase(ctx)}
@@ -209,7 +216,7 @@ func (n *Node) checkInitialized(ctx context.Context) Check {
 
 	switch {
 	case err != nil:
-		return fail(CheckInitialized, "count the users: "+err.Error())
+		return n.failWith(ctx, CheckInitialized, "could not count the users", err)
 	case users == 0:
 		return fail(CheckInitialized, "not initialized: create the first user on this node, or join it to a cluster")
 	}
@@ -262,7 +269,7 @@ func (n *Node) checkDrain(ctx context.Context) Check {
 	case errors.Is(err, db.ErrNotFound):
 		return pass(CheckDrain)
 	case err != nil:
-		return fail(CheckDrain, "read the drain state: "+err.Error())
+		return n.failWith(ctx, CheckDrain, "could not read the drain state", err)
 	case m.DrainState != db.DrainActive:
 		return fail(CheckDrain, "the node is "+string(m.DrainState))
 	}
@@ -272,7 +279,7 @@ func (n *Node) checkDrain(ctx context.Context) Check {
 
 func (n *Node) checkDatabase(ctx context.Context) Check {
 	if err := n.db.Ping(ctx); err != nil {
-		return fail(CheckDatabase, err.Error())
+		return n.failWith(ctx, CheckDatabase, "the database does not answer", err)
 	}
 
 	return pass(CheckDatabase)

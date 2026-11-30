@@ -174,6 +174,16 @@ func (n *Node) handlePropose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := db.CheckCommands(req.Commands, n.db.Schema()); err != nil {
+		if errors.Is(err, db.ErrBusy) {
+			writeJSON(w, http.StatusOK, proposeReply{Busy: true})
+		} else {
+			writeRPCError(w, err)
+		}
+
+		return
+	}
+
 	results, index, err := b.propose(r.Context(), req.Commands)
 
 	switch {

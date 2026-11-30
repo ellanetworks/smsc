@@ -156,6 +156,35 @@ func TestInitializeOnce(t *testing.T) {
 	}
 }
 
+type staleReplica struct {
+	*db.DB
+}
+
+func (staleReplica) CountUsers(context.Context) (int, error) { return 0, nil }
+
+func TestInitializeRefusedWhenAnotherNodeInitialized(t *testing.T) {
+	store := openStore(t)
+
+	if _, err := store.CreateUser(t.Context(), db.NewUser{Email: "first@example.com", Role: db.RoleAdmin},
+		api.MaxNumUsers); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := testConfig(t, store)
+	cfg.Auth = staleReplica{store}
+	h := api.NewHandler(cfg)
+
+	rec := serve(h, request(http.MethodPost, "/api/v1/init",
+		`{"email": "second@example.com", "password": "correct horse"}`, ""))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "System already initialized") {
+		t.Fatalf("init on a stale replica = %d %s, want %d", rec.Code, rec.Body, http.StatusForbidden)
+	}
+
+	if n, err := store.CountUsers(t.Context()); n != 1 || err != nil {
+		t.Fatalf("%d users (%v), want 1", n, err)
+	}
+}
+
 func TestLogin(t *testing.T) {
 	a := newTestAPI(t, fakeDiameter{})
 
@@ -310,6 +339,45 @@ func TestLoginsFromManyNetworksDoNotLockOutOthers(t *testing.T) {
 
 	if code := a.loginFrom("203.0.113.30:4242", testAdmin, testPassword); code != http.StatusOK {
 		t.Fatalf("login once the clients are full = %d, want %d", code, http.StatusOK)
+	}
+}
+
+func TestUnknownAccountsDoNotEvictALockout(t *testing.T) {
+	a := newTestAPI(t, fakeDiameter{})
+
+	for i := range api.AccountFailureLimit {
+		a.loginFrom(fmt.Sprintf("198.51.%d.%d:4242", i/250, i%250+1), testAdmin, "wrong password")
+	}
+
+	for i := range ratelimit.MaxKeys {
+		addr := fmt.Sprintf("[2001:db8:%x:%x::1]:4242", i>>16, i&0xffff)
+		if code := a.loginFrom(addr, fmt.Sprintf("nobody%d@example.com", i), "wrong password"); code != http.StatusUnauthorized {
+			t.Fatalf("login to an unknown account = %d, want %d", code, http.StatusUnauthorized)
+		}
+	}
+
+	if code := a.loginFrom("203.0.113.1:4242", testAdmin, testPassword); code != http.StatusTooManyRequests {
+		t.Fatalf("login to a locked account after %d unknown accounts = %d, want %d", ratelimit.MaxKeys, code,
+			http.StatusTooManyRequests)
+	}
+}
+
+func TestUnknownAccountsLockOut(t *testing.T) {
+	a := newTestAPI(t, fakeDiameter{})
+
+	for i := range api.AccountFailureLimit {
+		a.loginFrom(fmt.Sprintf("198.51.%d.%d:4242", i/250, i%250+1), "Nobody@example.com", "wrong password")
+	}
+
+	rec := serve(a.handler, func() *http.Request {
+		req := request(http.MethodPost, "/api/v1/auth/login", `{"email": "nobody@example.com", "password": "wrong password"}`, "")
+		req.RemoteAddr = "203.0.113.1:4242"
+
+		return req
+	}())
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "3600" {
+		t.Fatalf("login to an unknown account after %d failures = %d, Retry-After %q", api.AccountFailureLimit, rec.Code,
+			rec.Header().Get("Retry-After"))
 	}
 }
 
@@ -520,5 +588,29 @@ func TestAccessTokens(t *testing.T) {
 
 	if code, _, _ := a.doAs(t, a.token, http.MethodGet, "/api/v1/users/me", ""); code != http.StatusUnauthorized {
 		t.Fatalf("access token after %v = %d, want %d", api.AccessTokenDuration, code, http.StatusUnauthorized)
+	}
+}
+
+func TestLoginEndsThePreviousSessionOfTheBrowser(t *testing.T) {
+	a := newTestAPI(t, fakeDiameter{})
+	_, previous := a.login(t, testAdmin, testPassword)
+	_, other := a.login(t, testAdmin, testPassword)
+
+	req := request(http.MethodPost, "/api/v1/auth/login", `{"email": "`+testAdmin+`", "password": "`+testPassword+`"}`, "")
+	req.AddCookie(previous)
+
+	rec := serve(a.handler, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login = %d %s", rec.Code, rec.Body)
+	}
+
+	if code := a.refresh(t, previous); code != http.StatusUnauthorized {
+		t.Errorf("refresh with the replaced session = %d, want %d", code, http.StatusUnauthorized)
+	}
+
+	for name, c := range map[string]*http.Cookie{"new session": sessionCookie(t, rec), "other session": other} {
+		if code := a.refresh(t, c); code != http.StatusOK {
+			t.Errorf("refresh with the %s = %d, want %d", name, code, http.StatusOK)
+		}
 	}
 }

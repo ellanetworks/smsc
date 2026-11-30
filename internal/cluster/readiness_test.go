@@ -1,10 +1,12 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -291,6 +293,33 @@ func TestReadinessOfASingleNode(t *testing.T) {
 	e.node.markRemoved()
 
 	waitFailing(t, e, CheckMember, "removed")
+}
+
+func TestReadinessHidesErrors(t *testing.T) {
+	var logs bytes.Buffer
+
+	e := openWith(t, t.TempDir(), freeAddress(t), func(cfg *Config) {
+		cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	})
+
+	waitLeader(t, e.node)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	checks := e.node.Readiness(ctx, false)
+
+	e.close(t)
+
+	for _, name := range []string{CheckInitialized, CheckDrain, CheckDatabase} {
+		if c := checkOf(checks, name); c.OK || c.Detail == "" || strings.Contains(c.Detail, context.Canceled.Error()) {
+			t.Errorf("%s = %+v, want a failure without the error", name, c)
+		}
+	}
+
+	if !strings.Contains(logs.String(), context.Canceled.Error()) {
+		t.Fatalf("logs = %s, want the error", logs.String())
+	}
 }
 
 func TestReadinessOfAFollower(t *testing.T) {
