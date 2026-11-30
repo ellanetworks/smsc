@@ -5,6 +5,7 @@
 </p>
 
 [![ella-smsc](https://snapcraft.io/ella-smsc/badge.svg)](https://snapcraft.io/ella-smsc)
+<a href="https://catalog.redhat.com/en/software/container-stacks/detail/6b06ffb71743bc1c0fd3c070"><img src="docs/images/certified-for-red-hat-openshift.svg" alt="Certified for Red Hat OpenShift" height="20"></a>
 
 **Ella SMSC** lets private cellular network subscribers send and receive SMS messages. It is an SMS Service Center (SMSC) that integrates with 4G and 5G core networks.
 

@@ -16,8 +16,8 @@ spec:
   restartPolicy: Never
   automountServiceAccountToken: false
   securityContext:
-    runAsNonRoot: true
     {{- if not (include "ella-smsc.openshift" .) }}
+    runAsNonRoot: true
     runAsUser: 65532
     runAsGroup: 65532
     {{- end }}

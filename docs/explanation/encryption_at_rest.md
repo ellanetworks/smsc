@@ -17,7 +17,7 @@ Ella SMSC encrypts message content and its own secrets before writing them to di
 
 One key protects everything, on every node of a cluster. It lives in one of two places:
 
-- **A key file.** On a snap, Ella SMSC creates it next to the database. On Kubernetes, it comes from a Secret you create.
+- **A key file.** On a snap, Ella SMSC creates it next to the database. On Kubernetes, it comes from a Secret that the chart generates, or that you create.
 - **An HSM.** The key never leaves the device. See [Use an HSM](../how_to/use_an_hsm.md).
 
 ## Backups
