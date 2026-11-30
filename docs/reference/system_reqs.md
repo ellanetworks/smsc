@@ -18,7 +18,7 @@ Each column is sized for 20 short messages per subscriber per day, kept for 30 d
 
 ## Kubernetes
 
-Ella SMSC should work on most Kubernetes distributions. It has been validated on **EKS**, **GKE**, **OpenShift**, **RKE2**, and **kind**.
+Ella SMSC should work on most Kubernetes distributions. It has been validated on **EKS**, **GKE**, **RKE2**, and **kind**, and is [certified for **Red Hat OpenShift**](https://catalog.redhat.com/en/software/container-stacks/detail/6b06ffb71743bc1c0fd3c070).
 
 | Requirement | Value |
 |-------------|-------|
