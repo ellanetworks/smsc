@@ -88,7 +88,7 @@
       "properties": {
         "secretName": {
           "type": "string",
-          "description": "Secret that holds the encryption key file in its key key, mounted on every pod. Defaults to <release>-encryption. Unused when config.encryption.key is set."
+          "description": "Secret that holds the encryption key file in its key key, mounted on every pod. Without it, the chart generates the key in the <release>-encryption Secret, which uninstalling the release keeps. Required with helm template and tools that render with it, such as Argo CD. Unused when config.encryption.key is set."
         },
         "previousSecretName": {
           "type": "string",
