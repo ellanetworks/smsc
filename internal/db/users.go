@@ -274,6 +274,19 @@ func applyDeleteUser(a *applyCtx, id int64) (failedDelegations, error) {
 		return failedDelegations{}, err
 	}
 
+	if a.schema >= emergencySchema {
+		for _, esmeID := range esmes {
+			listed, err := isEmergencyESME(a, esmeID)
+			if err != nil {
+				return failedDelegations{}, err
+			}
+
+			if listed {
+				return failedDelegations{}, fmt.Errorf("%w: the user's ESME is an ESME of an emergency service", ErrInUse)
+			}
+		}
+	}
+
 	var deleted failedDelegations
 
 	for _, esmeID := range esmes {

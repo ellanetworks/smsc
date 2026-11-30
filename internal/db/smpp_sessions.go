@@ -243,38 +243,64 @@ func (d *DB) ClaimNotifications(ctx context.Context, nodeID string, esmeID int64
 }
 
 func applyClaimNotifications(a *applyCtx, p claimNotifications) ([]Notification, error) {
-	due, err := dueNotifications(a.ctx, a.tx, p.ESMEID, p.Now, p.Limit)
-	if err != nil {
-		return nil, err
-	}
-
 	until := p.Now.Add(p.Lease).UTC().UnixNano()
 
-	for _, n := range due {
-		if _, err := a.tx.ExecContext(a.ctx, `UPDATE smpp_notifications SET next_attempt_at = MIN(?, expires_at),
-			claimed_by = ? WHERE id = ?`, until, p.NodeID, n.ID); err != nil {
+	var claimed []Notification
+
+	claimMO := func(which moDeliveries) error {
+		remaining := p.Limit - len(claimed)
+		if remaining <= 0 {
+			return nil
+		}
+
+		mo, err := dueMODeliveries(a, p.ESMEID, p.Now, remaining, which)
+		if err != nil {
+			return err
+		}
+
+		for _, n := range mo {
+			if _, err := a.tx.ExecContext(a.ctx, `UPDATE esme_deliveries SET next_attempt_at = MIN(?, expires_at),
+				claimed_by = ? WHERE id = ?`, until, p.NodeID, n.ID); err != nil {
+				return err
+			}
+		}
+
+		claimed = append(claimed, mo...)
+
+		return nil
+	}
+
+	other := allMODeliveries
+
+	if a.schema >= emergencySchema {
+		if err := claimMO(emergencyMODeliveries); err != nil {
 			return nil, err
 		}
+
+		other = otherMODeliveries
 	}
 
-	remaining := p.Limit - len(due)
-	if remaining <= 0 {
-		return due, nil
+	if remaining := p.Limit - len(claimed); remaining > 0 {
+		due, err := dueNotifications(a.ctx, a.tx, p.ESMEID, p.Now, remaining)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, n := range due {
+			if _, err := a.tx.ExecContext(a.ctx, `UPDATE smpp_notifications SET next_attempt_at = MIN(?, expires_at),
+				claimed_by = ? WHERE id = ?`, until, p.NodeID, n.ID); err != nil {
+				return nil, err
+			}
+		}
+
+		claimed = append(claimed, due...)
 	}
 
-	mo, err := dueMODeliveries(a.ctx, a.tx, p.ESMEID, p.Now, remaining)
-	if err != nil {
+	if err := claimMO(other); err != nil {
 		return nil, err
 	}
 
-	for _, n := range mo {
-		if _, err := a.tx.ExecContext(a.ctx, `UPDATE esme_deliveries SET next_attempt_at = MIN(?, expires_at),
-			claimed_by = ? WHERE id = ?`, until, p.NodeID, n.ID); err != nil {
-			return nil, err
-		}
-	}
-
-	return append(due, mo...), nil
+	return claimed, nil
 }
 
 type releaseNotification struct {

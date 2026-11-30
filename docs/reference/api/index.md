@@ -24,11 +24,11 @@ These paths take no token: `GET /api/v1/livez`, `GET /api/v1/readyz`, `GET /api/
 | Role            | `role_id` | Allows |
 | --------------- | --------- | ------ |
 | Admin           | `1`       | Everything. |
-| Read Only       | `2`       | Reading messages without their content, Diameter, operator, delivery and retention settings, ESMEs, and the [cluster](cluster.md). |
-| Network Manager | `3`       | Read Only, plus reading message content, sending messages, updating operator, delivery and retention settings, and managing Diameter peers. |
+| Read Only       | `2`       | Reading messages without their content, Diameter, operator, delivery and retention settings, ESMEs, [emergency services](emergency.md), and the [cluster](cluster.md). |
+| Network Manager | `3`       | Read Only, plus reading message content, sending messages, updating operator, delivery and retention settings, managing Diameter peers and emergency services, and reading emergency text records. |
 | Submitter       | `4`       | Sending messages, and reading the messages it sent, their content included. |
 
-An API token has the role of its user, but cannot create API tokens, change a password, manage users or [ESMEs](esmes.md), or update the [single sign-on](oidc.md#update-the-oidc-settings) settings.
+An API token has the role of its user, but cannot create API tokens, change a password, manage users, [ESMEs](esmes.md) or [emergency services](emergency.md), or update the [single sign-on](oidc.md#update-the-oidc-settings) settings.
 
 Only an Admin manages ESMEs. An [ESME](esmes.md) binds over SMPP with the role of its user.
 

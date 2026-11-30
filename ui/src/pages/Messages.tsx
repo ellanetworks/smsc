@@ -379,6 +379,21 @@ export default function Messages() {
                       ? `${retention.data.days} ${retention.data.days === 1 ? "day" : "days"}`
                       : "…"}
                   </strong>
+                  {retention.data?.emergency_records_days !== undefined && (
+                    <>
+                      {" · "}
+                      <Tooltip
+                        title="How long records of emergency texts are kept."
+                        arrow
+                      >
+                        <span>Emergency records</span>
+                      </Tooltip>
+                      :{" "}
+                      <strong>
+                        {`${retention.data.emergency_records_days} ${retention.data.emergency_records_days === 1 ? "day" : "days"}`}
+                      </strong>
+                    </>
+                  )}
                 </Typography>
                 {auth.can("retention:update") && (
                   <IconButton

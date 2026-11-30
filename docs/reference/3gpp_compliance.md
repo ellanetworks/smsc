@@ -19,7 +19,7 @@ Ella SMSC implements the 3GPP SMSC of TS 23.040, with the S6c, SGd and Gdd Diame
 
 ### S6c (TS 29.338)
 
-- **Send-Routing-Info-for-SM**, sent: the serving nodes of the recipient, for a short message or a status report.
+- **Send-Routing-Info-for-SM**, sent: the serving nodes of the recipient, for a short message or a status report. SM-RP-PRI is set for the bounce-back of an [emergency text](emergency_texts.md) and for a message from an ESME of an emergency service (§5.3.3.4).
 - **Report-SM-Delivery-Status**, sent: the outcome of a delivery, which sets or clears the HSS's message waiting data.
 - **Alert-Service-Centre**, received: the recipient, or the Alert MSISDN of its subscription, can be reached again.
 

@@ -100,12 +100,13 @@ func TestESMELifecycle(t *testing.T) {
 	}
 
 	want := api.ESME{
-		SystemID:        "ota",
-		User:            "ota@example.com",
-		AllowedNetworks: []string{"10.1.0.0/24", "2001:db8::/32"},
-		Routes:          []string{},
-		CreatedAt:       "2026-09-29T10:00:00.000Z",
-		Sessions:        []api.ESMESession{},
+		SystemID:          "ota",
+		User:              "ota@example.com",
+		AllowedNetworks:   []string{"10.1.0.0/24", "2001:db8::/32"},
+		Routes:            []string{},
+		CreatedAt:         "2026-09-29T10:00:00.000Z",
+		Sessions:          []api.ESMESession{},
+		EmergencyServices: []string{},
 	}
 
 	if got := decode[api.ESME](t, result); !reflect.DeepEqual(got, want) {
@@ -155,12 +156,13 @@ func TestESMELifecycle(t *testing.T) {
 	}
 
 	updated := api.ESME{
-		SystemID:        "ota",
-		User:            "ota@example.com",
-		AllowedNetworks: []string{"192.0.2.7/32"},
-		Routes:          []string{},
-		CreatedAt:       "2026-09-29T10:00:00.000Z",
-		Sessions:        []api.ESMESession{},
+		SystemID:          "ota",
+		User:              "ota@example.com",
+		AllowedNetworks:   []string{"192.0.2.7/32"},
+		Routes:            []string{},
+		CreatedAt:         "2026-09-29T10:00:00.000Z",
+		Sessions:          []api.ESMESession{},
+		EmergencyServices: []string{},
 	}
 
 	if got := decode[api.ESME](t, result); !reflect.DeepEqual(got, updated) {

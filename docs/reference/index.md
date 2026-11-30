@@ -8,6 +8,7 @@ This section provides detailed reference material for Ella SMSC, from configurat
 - [Observability](observability.md)
 - [Connectivity](connectivity.md)
 - [SMPP](smpp.md)
+- [Emergency Texts](emergency_texts.md)
 - [Performance](performance.md)
 - [System Requirements](system_reqs.md)
 - [3GPP Compliance](3gpp_compliance.md)

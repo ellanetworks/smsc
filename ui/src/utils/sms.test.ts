@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { segmentText } from "@/utils/sms";
+import { segmentText, singleMessage } from "@/utils/sms";
 
 describe("segmentText", () => {
   it.each([
@@ -38,5 +38,37 @@ describe("segmentText", () => {
 
   it("does not treat the escape character as GSM-7", () => {
     expect(segmentText("\x1b").encoding).toBe("ucs2");
+  });
+});
+
+describe("singleMessage", () => {
+  it("counts GSM 7-bit septets against 160", () => {
+    expect(singleMessage("a".repeat(160))).toEqual({
+      encoding: "gsm7",
+      used: 160,
+      limit: 160,
+      fits: true,
+    });
+    expect(singleMessage("a".repeat(161)).fits).toBe(false);
+  });
+
+  it("counts extension characters as two septets", () => {
+    expect(singleMessage("€".repeat(80))).toMatchObject({
+      encoding: "gsm7",
+      used: 160,
+      fits: true,
+    });
+    expect(singleMessage(`${"€".repeat(80)}a`).fits).toBe(false);
+  });
+
+  it("falls back to UCS-2 and counts code units against 70", () => {
+    expect(singleMessage("ж".repeat(70))).toEqual({
+      encoding: "ucs2",
+      used: 70,
+      limit: 70,
+      fits: true,
+    });
+    expect(singleMessage("ж".repeat(71)).fits).toBe(false);
+    expect(singleMessage("😀".repeat(35)).used).toBe(70);
   });
 });

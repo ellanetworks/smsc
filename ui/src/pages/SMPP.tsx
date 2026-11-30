@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   Box,
   Button,
+  Chip,
   IconButton,
   Skeleton,
   Stack,
@@ -89,6 +90,33 @@ const columns = (
       ),
   },
   {
+    field: "emergency_services",
+    headerName: "Emergency",
+    flex: 0.6,
+    minWidth: 120,
+    renderCell: ({ row }) =>
+      (row.emergency_services ?? []).length === 0 ? (
+        "—"
+      ) : (
+        <Stack
+          direction="row"
+          spacing={0.5}
+          useFlexGap
+          sx={{ flexWrap: "wrap" }}
+        >
+          {(row.emergency_services ?? []).map((s) => (
+            <Chip
+              key={s}
+              label={s}
+              size="small"
+              color="error"
+              variant="outlined"
+            />
+          ))}
+        </Stack>
+      ),
+  },
+  {
     field: "sessions",
     headerName: "Sessions",
     flex: 1.2,
@@ -134,14 +162,31 @@ const columns = (
                   <EditIcon fontSize="small" color="primary" />
                 </IconButton>
               </Tooltip>
-              <Tooltip title="Delete ESME" arrow>
-                <IconButton
-                  size="small"
-                  aria-label={`Delete ${row.system_id}`}
-                  onClick={() => onDelete(row)}
-                >
-                  <DeleteIcon fontSize="small" color="primary" />
-                </IconButton>
+              <Tooltip
+                title={
+                  (row.emergency_services ?? []).length > 0
+                    ? `Used by ${(row.emergency_services ?? []).join(", ")}: remove it from the emergency service first`
+                    : "Delete ESME"
+                }
+                arrow
+              >
+                <span>
+                  <IconButton
+                    size="small"
+                    aria-label={`Delete ${row.system_id}`}
+                    onClick={() => onDelete(row)}
+                    disabled={(row.emergency_services ?? []).length > 0}
+                  >
+                    <DeleteIcon
+                      fontSize="small"
+                      color={
+                        (row.emergency_services ?? []).length > 0
+                          ? "disabled"
+                          : "primary"
+                      }
+                    />
+                  </IconButton>
+                </span>
               </Tooltip>
             </>
           ),

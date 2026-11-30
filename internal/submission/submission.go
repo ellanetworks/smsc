@@ -171,7 +171,7 @@ func (s *Submitter) Submit(ctx context.Context, r Request) ([]int64, error) {
 	origin := receivedOrigin(r.Origin)
 
 	ids, err := s.Store.CreateMessages(ctx, messages)
-	if errors.Is(err, db.ErrNoRoute) {
+	if errors.Is(err, db.ErrNoRoute) || errors.Is(err, db.ErrEmergencyNumber) {
 		return nil, err
 	}
 

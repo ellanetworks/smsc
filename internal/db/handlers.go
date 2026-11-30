@@ -62,4 +62,11 @@ func init() {
 	register(cmdReleaseMODelivery, handle(applyReleaseMODelivery))
 	register(cmdExpireMODeliveries, handle(applyExpireMODeliveries))
 	register(cmdLinkOIDCIdentity, handle(applyLinkOIDCIdentity))
+	register(cmdCreateEmergencyService, handle(applyCreateEmergencyService))
+	register(cmdUpdateEmergencyService, handle(applyUpdateEmergencyService))
+	register(cmdDeleteEmergencyService, handle(applyDeleteEmergencyService))
+	register(cmdSuspendEmergencyService, handle(applySuspendEmergencyService))
+	register(cmdFailoverEmergency, handle(applyFailoverEmergency))
+	register(cmdSweepEmergencies, handle(applySweepEmergencies))
+	register(cmdPurgeEmergencyTexts, handle(applyPurgeEmergencyTexts))
 }

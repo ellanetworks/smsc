@@ -29,6 +29,7 @@ Reading ESMEs requires Admin, Read Only or Network Manager. Creating, updating a
 | `sessions[].bind_type`      | string  | `transmitter`, `receiver` or `transceiver`. |
 | `sessions[].remote_address` | string  | Address and port of the client. |
 | `sessions[].bound_at`       | string  | Time of the bind. |
+| `emergency_services`        | array   | Names of the [emergency services](emergency.md) list the ESME. |
 
 The password is never returned.
 
@@ -50,7 +51,8 @@ The password is never returned.
                         "remote_address": "10.1.0.5:40312",
                         "bound_at": "2026-10-27T18:41:55.906Z"
                     }
-                ]
+                ],
+                "emergency_services": []
             }
         ]
     }
@@ -97,6 +99,7 @@ At most 50 ESMEs. Without a `password`, the SMSC generates one of 8 letters and 
         "routes": ["4000"],
         "created_at": "2026-10-27T18:40:02.118Z",
         "sessions": [],
+        "emergency_services": [],
         "password": "q7Rk2LxW"
     }
 }
@@ -108,7 +111,7 @@ At most 50 ESMEs. Without a `password`, the SMSC generates one of 8 letters and 
 | ----- | ----------- |
 | `201` | The ESME, with the generated `password` when none was given. |
 | `400` | Invalid field, two of the `routes` overlap, no user with the email, or 50 ESMEs exist. |
-| `409` | An ESME has the `system_id`, or one of the `routes` overlaps a route of another ESME. |
+| `409` | An ESME has the `system_id`, or one of the `routes` overlaps a route of another ESME or holds the number of an [emergency service](emergency.md). |
 
 ## Get an ESME
 
@@ -151,11 +154,13 @@ This path replaces the allowed networks of an ESME, and its routes and its passw
 | `200` | The ESME. |
 | `400` | Invalid field, or two of the `routes` overlap. |
 | `404` | No ESME has this `system_id`. |
-| `409` | One of the `routes` overlaps a route of another ESME. |
+| `409` | One of the `routes` overlaps a route of another ESME or holds the number of an [emergency service](emergency.md). |
 
 ## Delete an ESME
 
 This path deletes an ESME, closes its sessions, drops the receipts and SIM answers not yet sent to it, and fails the messages waiting on a receiver of it, with a status report to their senders when they asked for one. Its messages stay, as its user's. Deleting the user deletes its ESMEs.
+
+An ESME that an [emergency service](emergency.md) lists, and its user, cannot be deleted.
 
 | Method | Path                        |
 | ------ | --------------------------- |
@@ -170,3 +175,11 @@ This path deletes an ESME, closes its sessions, drops the receipts and SIM answe
     }
 }
 ```
+
+### Response Codes
+
+| Code  | Description |
+| ----- | ----------- |
+| `200` | Deleted. |
+| `404` | No ESME with the `system_id`. |
+| `409` | An emergency service lists the ESME. |

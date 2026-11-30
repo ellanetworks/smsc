@@ -36,7 +36,11 @@ export type Permission =
   | "oidc:read"
   | "oidc:update"
   | "cluster:read"
-  | "cluster:manage";
+  | "cluster:manage"
+  | "emergency:read"
+  | "emergency:update"
+  | "emergency:suspend"
+  | "emergency:records";
 
 const permissions: Record<RoleID, Permission[]> = {
   [RoleID.Admin]: [
@@ -58,6 +62,10 @@ const permissions: Record<RoleID, Permission[]> = {
     "oidc:update",
     "cluster:read",
     "cluster:manage",
+    "emergency:read",
+    "emergency:update",
+    "emergency:suspend",
+    "emergency:records",
   ],
   [RoleID.ReadOnly]: [
     "message:read",
@@ -67,6 +75,7 @@ const permissions: Record<RoleID, Permission[]> = {
     "delivery:read",
     "retention:read",
     "cluster:read",
+    "emergency:read",
   ],
   [RoleID.NetworkManager]: [
     "message:create",
@@ -82,6 +91,10 @@ const permissions: Record<RoleID, Permission[]> = {
     "retention:read",
     "retention:update",
     "cluster:read",
+    "emergency:read",
+    "emergency:update",
+    "emergency:suspend",
+    "emergency:records",
   ],
   [RoleID.Submitter]: ["message:create", "message:read", "message:content"],
 };

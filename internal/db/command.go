@@ -76,6 +76,13 @@ const (
 	cmdReencrypt
 	cmdPruneTerms
 	cmdForgetUpgrades
+	cmdCreateEmergencyService
+	cmdUpdateEmergencyService
+	cmdDeleteEmergencyService
+	cmdSuspendEmergencyService
+	cmdFailoverEmergency
+	cmdSweepEmergencies
+	cmdPurgeEmergencyTexts
 )
 
 const entryBatch uint16 = 1
@@ -170,6 +177,8 @@ var resultCodes = []struct {
 	{"stale_data_key", ErrStaleDataKey},
 	{"keys_changed", ErrKeysChanged},
 	{"key_change", ErrKeyChange},
+	{"in_use", ErrInUse},
+	{"emergency_number", ErrEmergencyNumber},
 }
 
 var ErrInvalid = errors.New("invalid command")

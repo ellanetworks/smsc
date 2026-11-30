@@ -87,7 +87,8 @@ type Delivery struct {
 }
 
 type Retention struct {
-	Messages time.Duration
+	Messages         time.Duration
+	EmergencyRecords time.Duration
 }
 
 const MinRetention = 24 * time.Hour
@@ -140,6 +141,10 @@ func (d Delivery) Validate() error {
 func (r Retention) Validate() error {
 	if r.Messages < MinRetention {
 		return errors.New("messages retention must be at least a day")
+	}
+
+	if r.EmergencyRecords != 0 && r.EmergencyRecords < MinRetention {
+		return errors.New("emergency records retention must be at least a day")
 	}
 
 	return nil

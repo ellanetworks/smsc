@@ -40,7 +40,8 @@ type DeliverySettings struct {
 }
 
 type RetentionSettings struct {
-	Days int64 `json:"days"`
+	Days                 int64  `json:"days"`
+	EmergencyRecordsDays *int64 `json:"emergency_records_days,omitempty"`
 }
 
 const day = 24 * time.Hour
@@ -124,12 +125,29 @@ func UpdateRetention(a *auth) http.Handler {
 			return invalid(fmt.Errorf("days must be between 1 and %d", maxSeconds/int64(day/time.Second)))
 		}
 
-		return cfg.Settings.UpdateRetention(ctx, settings.Retention{Messages: time.Duration(p.Days) * day})
+		r := settings.Retention{Messages: time.Duration(p.Days) * day, EmergencyRecords: cfg.Settings.Get().Retention.EmergencyRecords}
+
+		if p.EmergencyRecordsDays != nil {
+			if *p.EmergencyRecordsDays < 1 || *p.EmergencyRecordsDays > maxSeconds/int64(day/time.Second) {
+				return invalid(fmt.Errorf("emergency_records_days must be between 1 and %d", maxSeconds/int64(day/time.Second)))
+			}
+
+			r.EmergencyRecords = time.Duration(*p.EmergencyRecordsDays) * day
+		}
+
+		return cfg.Settings.UpdateRetention(ctx, r)
 	}, func(s settings.Settings) any { return retentionResponse(s.Retention) })
 }
 
 func retentionResponse(r settings.Retention) RetentionSettings {
-	return RetentionSettings{Days: int64(r.Messages / day)}
+	resp := RetentionSettings{Days: int64(r.Messages / day)}
+
+	if r.EmergencyRecords > 0 {
+		days := int64(r.EmergencyRecords / day)
+		resp.EmergencyRecordsDays = &days
+	}
+
+	return resp
 }
 
 type invalidError struct{ error }

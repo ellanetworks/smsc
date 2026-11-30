@@ -504,7 +504,7 @@ func submissionStatus(err error) smpp.CommandStatus {
 	switch {
 	case errors.Is(err, submission.ErrUserDataTooLong):
 		return smpp.StatusInvMsgLen
-	case errors.Is(err, db.ErrNoRoute):
+	case errors.Is(err, db.ErrNoRoute), errors.Is(err, db.ErrEmergencyNumber):
 		return smpp.StatusInvDstAdr
 	case errors.Is(err, db.ErrBusy):
 		return smpp.StatusThrottled

@@ -126,3 +126,39 @@ export function withQuery(
   const qs = query.toString();
   return qs ? `${path}?${qs}` : path;
 }
+
+export async function apiDownload(url: string, retried = false): Promise<Blob> {
+  const token = accessToken;
+  const init: RequestInit = token
+    ? { headers: { Authorization: `Bearer ${token}` } }
+    : {};
+
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch {
+    throw new ApiError("network", "Cannot reach the server.");
+  }
+
+  if (response.ok) return response.blob();
+
+  if (response.status === 401 && token && !retried) {
+    if (await renewAccessToken?.()) return apiDownload(url, true);
+  }
+
+  let message = response.statusText || `HTTP ${response.status}`;
+  try {
+    const data = (await response.json()) as { error?: string };
+    if (data.error) message = data.error;
+  } catch {
+    message = response.statusText || `HTTP ${response.status}`;
+  }
+
+  const kind: ApiErrorKind =
+    response.status === 401
+      ? "auth"
+      : response.status === 403
+        ? "forbidden"
+        : "http";
+  throw new ApiError(kind, message, response.status);
+}

@@ -30,7 +30,7 @@ func TestDefaultSettings(t *testing.T) {
 			DefaultValidity: 7 * 24 * time.Hour,
 			RetryIntervals:  []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour},
 		},
-		Retention: settings.Retention{Messages: 30 * 24 * time.Hour},
+		Retention: settings.Retention{Messages: 30 * 24 * time.Hour, EmergencyRecords: 730 * 24 * time.Hour},
 	}
 
 	if !reflect.DeepEqual(got, want) {

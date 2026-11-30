@@ -25,6 +25,12 @@ func Open(t testing.TB) *db.DB {
 
 	CreateCluster(t, d)
 
+	for v := d.Schema() + 1; v <= db.SchemaVersion(); v++ {
+		if err := d.Migrate(context.Background(), v); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	return d
 }
 

@@ -16,6 +16,7 @@ const (
 
 type purgeStore interface {
 	PurgeMessages(ctx context.Context, cutoff time.Time, limit int) (int, error)
+	PurgeEmergencyTexts(ctx context.Context, cutoff time.Time, limit int) (int, error)
 }
 
 type purger struct {
@@ -42,21 +43,34 @@ func (p *purger) run(ctx context.Context) {
 }
 
 func (p *purger) pass(ctx context.Context) {
+	retention := p.settings().Retention
+
+	if !p.purge(ctx, "messages", p.now().Add(-retention.Messages), p.store.PurgeMessages) {
+		return
+	}
+
+	if retention.EmergencyRecords > 0 {
+		p.purge(ctx, "emergency text records", p.now().Add(-retention.EmergencyRecords), p.store.PurgeEmergencyTexts)
+	}
+}
+
+func (p *purger) purge(ctx context.Context, what string, cutoff time.Time,
+	purge func(ctx context.Context, cutoff time.Time, limit int) (int, error),
+) bool {
 	start := time.Now()
-	cutoff := p.now().Add(-p.settings().Retention.Messages)
 	purged := 0
 
 	for {
-		n, err := p.store.PurgeMessages(ctx, cutoff, purgeBatch)
+		n, err := purge(ctx, cutoff, purgeBatch)
 		purged += n
 
 		if err != nil {
 			if ctx.Err() == nil {
-				p.logger.ErrorContext(ctx, "failed to purge messages", slog.Int("count", purged), slog.Time("cutoff", cutoff),
+				p.logger.ErrorContext(ctx, "failed to purge "+what, slog.Int("count", purged), slog.Time("cutoff", cutoff),
 					slog.Any("error", err))
 			}
 
-			return
+			return false
 		}
 
 		if n < purgeBatch {
@@ -65,15 +79,17 @@ func (p *purger) pass(ctx context.Context) {
 
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-time.After(purgePause):
 		}
 	}
 
 	if purged > 0 {
-		p.logger.InfoContext(ctx, "purged messages", slog.Int("count", purged), slog.Time("cutoff", cutoff),
+		p.logger.InfoContext(ctx, "purged "+what, slog.Int("count", purged), slog.Time("cutoff", cutoff),
 			slog.Duration("duration", time.Since(start)))
 	}
+
+	return true
 }
 
 const sessionCleanup = 10 * time.Minute

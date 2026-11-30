@@ -114,8 +114,16 @@ func (d *DB) RoutesFor(ctx context.Context, messageIDs []int64) (_ map[int64]str
 		args[i] = id
 	}
 
-	rows, err := d.reader().QueryContext(ctx, `SELECT message_id, route FROM esme_deliveries
-		WHERE message_id IN (?`+strings.Repeat(`, ?`, len(messageIDs)-1)+`)`, args...)
+	in := `(?` + strings.Repeat(`, ?`, len(messageIDs)-1) + `)`
+	query := `SELECT message_id, route FROM esme_deliveries WHERE message_id IN ` + in
+
+	if d.emergencyEnabled() {
+		args = append(append(args, args...), args...)
+		query += ` UNION ALL SELECT message_id, number FROM emergency_texts WHERE message_id IN ` + in +
+			` AND message_id NOT IN (SELECT message_id FROM esme_deliveries WHERE message_id IN ` + in + `)`
+	}
+
+	rows, err := d.reader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get routes: %w", err)
 	}
@@ -142,7 +150,9 @@ func (d *DB) RoutesFor(ctx context.Context, messageIDs []int64) (_ map[int64]str
 	return out, nil
 }
 
-func insertRoutes(ctx context.Context, tx *sql.Tx, id int64, routes []string) error {
+func insertRoutes(a *applyCtx, id int64, routes []string) error {
+	ctx, tx := a.ctx, a.tx
+
 	if len(routes) > maxESMERoutes {
 		return fmt.Errorf("%w: an ESME has at most %d routes", ErrInvalid, maxESMERoutes)
 	}
@@ -163,6 +173,17 @@ func insertRoutes(ctx context.Context, tx *sql.Tx, id int64, routes []string) er
 
 		if taken {
 			return fmt.Errorf("%w: %s", ErrRouteOverlap, r)
+		}
+
+		if a.schema >= emergencySchema && !strings.HasPrefix(r.Low, "+") {
+			number, err := emergencyNumberIn(a, r.Low, r.High)
+			if err != nil {
+				return err
+			}
+
+			if number != "" {
+				return fmt.Errorf("%w: %s holds the emergency number %s", ErrRouteOverlap, r, number)
+			}
 		}
 
 		if _, err := tx.ExecContext(ctx, `INSERT INTO esme_routes (low, high, esme_id) VALUES (?, ?, ?)`,

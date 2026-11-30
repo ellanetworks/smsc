@@ -41,6 +41,19 @@ func getSettings(ctx context.Context, q querier) (_ settings.Settings, err error
 
 	s.Retention.Messages = time.Duration(retention)
 
+	var schema int
+	if err := q.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&schema); err != nil {
+		return settings.Settings{}, fmt.Errorf("get retention: %w", err)
+	}
+
+	if schema >= emergencySchema {
+		if err := q.QueryRowContext(ctx, `SELECT emergency_records FROM retention WHERE id = 1`).Scan(&retention); err != nil {
+			return settings.Settings{}, fmt.Errorf("get retention: %w", err)
+		}
+
+		s.Retention.EmergencyRecords = time.Duration(retention)
+	}
+
 	if s.Delivery.RetryIntervals, err = retryIntervals(ctx, q); err != nil {
 		return settings.Settings{}, err
 	}
@@ -166,6 +179,17 @@ func (d *DB) UpdateRetention(ctx context.Context, r settings.Retention) (err err
 func applyUpdateRetention(a *applyCtx, r settings.Retention) (struct{}, error) {
 	if _, err := a.tx.ExecContext(a.ctx, `UPDATE retention SET messages = ? WHERE id = 1`, int64(r.Messages)); err != nil {
 		return struct{}{}, err
+	}
+
+	if a.schema >= emergencySchema && r.EmergencyRecords != 0 {
+		if _, err := a.tx.ExecContext(a.ctx, `UPDATE retention SET emergency_records = ? WHERE id = 1`,
+			int64(r.EmergencyRecords)); err != nil {
+			if isConstraint(err) {
+				return struct{}{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+			}
+
+			return struct{}{}, err
+		}
 	}
 
 	a.events.Settings = true

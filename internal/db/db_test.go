@@ -42,6 +42,12 @@ func openTestDB(t testing.TB) *DB {
 	d := openBaselineDB(t)
 	newTestCluster(t, d)
 
+	for v := d.Schema() + 1; v <= SchemaVersion(); v++ {
+		if err := d.Migrate(context.Background(), v); err != nil {
+			t.Fatalf("Migrate %d: %v", v, err)
+		}
+	}
+
 	return d
 }
 

@@ -18,6 +18,7 @@ Initial setup and configuration of Ella SMSC.
 - [Send (U)SIM Data Download Messages over the API](send_sim_data_download_messages_over_the_api.md)
 - [Send (U)SIM Data Download Messages over SMPP](send_sim_data_download_messages_over_smpp.md)
 - [Route a Short Code to an Application](route_a_short_code_to_an_application.md)
+- [Route Emergency Texts](route_emergency_texts.md)
 
 ## Day 2 Operations
 

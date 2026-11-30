@@ -76,6 +76,7 @@ type Message struct {
 	TraceParent         string
 	StatusReportRequest bool
 	CipherID            []byte
+	Priority            bool
 }
 
 type NewMessage struct {
@@ -95,6 +96,7 @@ type NewMessage struct {
 	ReportReplaced     bool
 	SMPP               *NewSMPPMessage
 	TraceParent        string
+	IMSI               string `json:",omitempty"`
 }
 
 // SMPP 3.4 section 2.11
@@ -138,7 +140,9 @@ type storeMessages struct {
 type messageRecord struct {
 	NewMessage
 	StatusReportRequest bool
-	CipherID            []byte `json:",omitempty"`
+	CipherID            []byte           `json:",omitempty"`
+	Priority            bool             `json:",omitempty"`
+	EmergencyIntake     *emergencyIntake `json:",omitempty"`
 }
 
 func recordOf(m NewMessage) messageRecord {
@@ -146,8 +150,9 @@ func recordOf(m NewMessage) messageRecord {
 }
 
 type storedMessages struct {
-	IDs      []int64
-	Replaced int
+	IDs       []int64
+	Replaced  int
+	Emergency []EmergencyResult `json:",omitempty"`
 }
 
 func (d *DB) CreateMessages(ctx context.Context, messages []NewMessage) (_ []int64, err error) {
@@ -165,6 +170,10 @@ func (d *DB) CreateMessages(ctx context.Context, messages []NewMessage) (_ []int
 	}
 
 	for i := range records {
+		if err := d.prepareEmergency(ctx, &records[i]); err != nil {
+			return nil, fmt.Errorf("create message: %w", err)
+		}
+
 		if err := d.sealMessage(&records[i]); err != nil {
 			return nil, err
 		}
@@ -172,7 +181,7 @@ func (d *DB) CreateMessages(ctx context.Context, messages []NewMessage) (_ []int
 
 	r, replayed, err := submitReplay[storedMessages](ctx, d, cmdStoreMessages, storeMessages{Messages: records})
 	if err != nil {
-		if errors.Is(err, ErrDuplicate) {
+		if errors.Is(err, ErrDuplicate) || errors.Is(err, ErrEmergencyNumber) {
 			return nil, err
 		}
 
@@ -182,6 +191,10 @@ func (d *DB) CreateMessages(ctx context.Context, messages []NewMessage) (_ []int
 	if !replayed {
 		for range r.Replaced {
 			d.metrics.count([]completion{{KindMessage, StatusReplaced}})
+		}
+
+		for _, e := range r.Emergency {
+			d.metrics.emergency(e)
 		}
 	}
 
@@ -199,6 +212,18 @@ func applyStoreMessages(a *applyCtx, p storeMessages) (storedMessages, error) {
 
 		r.IDs = append(r.IDs, id)
 
+		if a.schema >= emergencySchema {
+			var e EmergencyResult
+
+			err := a.tx.QueryRowContext(a.ctx, `SELECT service_name, COALESCE(outcome, ''), COALESCE(reason, '')
+				FROM emergency_texts WHERE message_id = ?`, id).Scan(&e.Service, &e.Outcome, &e.Reason)
+			if err == nil && e.Outcome != "" {
+				r.Emergency = append(r.Emergency, e)
+			} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return storedMessages{}, err
+			}
+		}
+
 		if replaced {
 			r.Replaced++
 		}
@@ -211,6 +236,41 @@ func applyStoreMessages(a *applyCtx, p storeMessages) (storedMessages, error) {
 
 func createMessage(a *applyCtx, record messageRecord) (int64, bool, error) {
 	ctx, tx, m := a.ctx, a.tx, record.NewMessage
+
+	record.Priority = false
+
+	if a.schema >= emergencySchema {
+		number := dialledNumber(m.Recipient)
+
+		if m.Origin == OriginMobile {
+			match, err := emergencyServiceFor(a, number, record.EmergencyIntake != nil && record.EmergencyIntake.AML)
+			if err != nil {
+				return 0, false, err
+			}
+
+			if match != nil {
+				id, err := createEmergency(a, record, *match)
+				return id, false, err
+			}
+		} else {
+			if number != "" {
+				if found, err := emergencyNumberIn(a, number, number); err != nil {
+					return 0, false, err
+				} else if found != "" {
+					return 0, false, fmt.Errorf("%w: %s", ErrEmergencyNumber, found)
+				}
+			}
+
+			if m.Origin == OriginSMPP && m.SMPP != nil {
+				listed, err := isEmergencyESME(a, m.SMPP.ESMEID)
+				if err != nil {
+					return 0, false, err
+				}
+
+				record.Priority = listed
+			}
+		}
+	}
 
 	route, err := routeOf(a, m)
 	if err != nil {
@@ -344,6 +404,10 @@ func insertMessage(a *applyCtx, record messageRecord, delegated bool) (int64, er
 		if next, err = due(ctx, tx, m.MSISDN, at, expiresAt); err != nil {
 			return 0, err
 		}
+
+		if record.Priority {
+			next = min(at, expiresAt)
+		}
 	}
 
 	timeStamp, err := stamp(ctx, tx, m.MSISDN, at)
@@ -378,7 +442,18 @@ func insertMessage(a *applyCtx, record messageRecord, delegated bool) (int64, er
 		return 0, err
 	}
 
-	return res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+
+	if a.schema >= emergencySchema && record.Priority {
+		if _, err := tx.ExecContext(ctx, `UPDATE messages SET priority = 1 WHERE id = ?`, id); err != nil {
+			return 0, err
+		}
+	}
+
+	return id, nil
 }
 
 func insertStatusReport(ctx context.Context, tx *sql.Tx, messageID int64, r NewStatusReport, traceparent string) error {
@@ -611,6 +686,27 @@ func (s *messageScan) finish() {
 	m.UpdatedAt = time.Unix(0, s.updatedAt).UTC()
 }
 
+func (d *DB) flagColumns() string {
+	if d.emergencyEnabled() {
+		return "priority AS flag_priority"
+	}
+
+	return "0 AS flag_priority"
+}
+
+func scanFlaggedMessage(row rowScanner) (Message, error) {
+	var m Message
+
+	s := scanInto(&m)
+	if err := row.Scan(append(s.targets(), &m.Priority)...); err != nil {
+		return Message{}, err
+	}
+
+	s.finish()
+
+	return m, nil
+}
+
 func scanMessage(row rowScanner) (Message, error) {
 	var m Message
 
@@ -776,6 +872,30 @@ func (d *DB) DueRecipients(ctx context.Context, now time.Time, limit int, skip f
 ) {
 	defer d.observe(&err)()
 
+	at := now.UTC().UnixNano()
+
+	var due []string
+
+	if d.emergencyEnabled() {
+		priority, err := d.priorityRecipients(ctx, at, limit, skip)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+
+		due = priority
+
+		if skip == nil {
+			skip = func(string) bool { return false }
+		}
+
+		inner, seen := skip, make(map[string]bool, len(priority))
+		for _, msisdn := range priority {
+			seen[msisdn] = true
+		}
+
+		skip = func(msisdn string) bool { return seen[msisdn] || inner(msisdn) }
+	}
+
 	rows, err := d.reader().QueryContext(ctx,
 		`SELECT msisdn, next_attempt_at FROM recipients WHERE next_attempt_at IS NOT NULL ORDER BY next_attempt_at, msisdn`)
 	if err != nil {
@@ -783,10 +903,6 @@ func (d *DB) DueRecipients(ctx context.Context, now time.Time, limit int, skip f
 	}
 
 	defer func() { _ = rows.Close() }()
-
-	at := now.UTC().UnixNano()
-
-	var due []string
 
 	for len(due) < limit && rows.Next() {
 		var (
@@ -816,12 +932,38 @@ func (d *DB) DueRecipients(ctx context.Context, now time.Time, limit int, skip f
 	return due, time.Time{}, nil
 }
 
+func (d *DB) priorityRecipients(ctx context.Context, at int64, limit int, skip func(string) bool) ([]string, error) {
+	rows, err := d.reader().QueryContext(ctx, `SELECT DISTINCT msisdn FROM messages
+		WHERE status = 'pending' AND priority = 1 AND next_attempt_at <= ? ORDER BY msisdn`, at)
+	if err != nil {
+		return nil, fmt.Errorf("due recipients: %w", err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	var out []string
+
+	for len(out) < limit && rows.Next() {
+		var msisdn string
+		if err := rows.Scan(&msisdn); err != nil {
+			return nil, fmt.Errorf("due recipients: %w", err)
+		}
+
+		if skip == nil || !skip(msisdn) {
+			out = append(out, msisdn)
+		}
+	}
+
+	return out, rows.Err()
+}
+
 func (d *DB) NextDue(ctx context.Context, msisdn string, now time.Time) (_ Message, _ bool, err error) {
 	defer d.observe(&err)()
 
-	m, err := scanMessage(d.reader().QueryRowContext(ctx,
-		`SELECT `+messageColumns("")+` FROM messages WHERE msisdn = ? AND status = ? AND next_attempt_at <= ?
-		ORDER BY next_attempt_at, id LIMIT 1`, msisdn, StatusPending, now.UTC().UnixNano()))
+	m, err := scanFlaggedMessage(d.reader().QueryRowContext(ctx,
+		`SELECT `+messageColumns("")+`, `+d.flagColumns()+` FROM messages WHERE msisdn = ? AND status = ?
+		AND next_attempt_at <= ? ORDER BY flag_priority DESC, next_attempt_at, id LIMIT 1`, msisdn, StatusPending,
+		now.UTC().UnixNano()))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, false, nil
 	}
@@ -909,7 +1051,7 @@ func applyScheduleRetry(a *applyCtx, p scheduleRetry) (struct{}, error) {
 		}
 
 		if !alerted {
-			if err := holdRecipient(ctx, tx, msisdn, next, updated); err != nil {
+			if err := holdRecipient(a, msisdn, next, updated); err != nil {
 				return struct{}{}, err
 			}
 		}
@@ -966,9 +1108,10 @@ func (d *DB) NextDueFor(ctx context.Context, msisdn string, excludeID int64, now
 
 	at := now.UTC().UnixNano()
 
-	m, err := scanMessage(d.reader().QueryRowContext(ctx,
-		`SELECT `+messageColumns("")+` FROM messages WHERE msisdn = ? AND status = ? AND next_attempt_at <= ? AND expires_at > ?
-		AND id != ? ORDER BY next_attempt_at, id LIMIT 1`, msisdn, StatusPending, at, at, excludeID))
+	m, err := scanFlaggedMessage(d.reader().QueryRowContext(ctx,
+		`SELECT `+messageColumns("")+`, `+d.flagColumns()+` FROM messages WHERE msisdn = ? AND status = ?
+		AND next_attempt_at <= ? AND expires_at > ? AND id != ? ORDER BY flag_priority DESC, next_attempt_at, id LIMIT 1`,
+		msisdn, StatusPending, at, at, excludeID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, false, nil
 	}
@@ -984,7 +1127,9 @@ func (d *DB) NextDueFor(ctx context.Context, msisdn string, excludeID int64, now
 	return m, true, nil
 }
 
-func holdRecipient(ctx context.Context, tx *sql.Tx, msisdn string, until, now int64) error {
+func holdRecipient(a *applyCtx, msisdn string, until, now int64) error {
+	ctx, tx := a.ctx, a.tx
+
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO recipients (msisdn, held_until, updated_at) VALUES (?, ?, ?)
 		ON CONFLICT (msisdn) DO UPDATE SET held_until = MAX(COALESCE(held_until, 0), excluded.held_until),
@@ -994,9 +1139,14 @@ func holdRecipient(ctx context.Context, tx *sql.Tx, msisdn string, until, now in
 		return err
 	}
 
+	priority := ``
+	if a.schema >= emergencySchema {
+		priority = ` AND priority = 0`
+	}
+
 	_, err = tx.ExecContext(ctx,
 		`UPDATE messages SET next_attempt_at = MIN(?, expires_at), updated_at = ?
-		WHERE msisdn = ? AND status = ? AND next_attempt_at < MIN(?, expires_at)`,
+		WHERE msisdn = ? AND status = ? AND next_attempt_at < MIN(?, expires_at)`+priority,
 		until, now, msisdn, StatusPending, until)
 
 	return err

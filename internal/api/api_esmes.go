@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -22,13 +23,14 @@ const (
 )
 
 type ESME struct {
-	SystemID        string        `json:"system_id"`
-	User            string        `json:"user"`
-	AllowedNetworks []string      `json:"allowed_networks"`
-	Routes          []string      `json:"routes"`
-	CreatedAt       string        `json:"created_at"`
-	Sessions        []ESMESession `json:"sessions"`
-	Password        string        `json:"password,omitempty"`
+	SystemID          string        `json:"system_id"`
+	User              string        `json:"user"`
+	AllowedNetworks   []string      `json:"allowed_networks"`
+	Routes            []string      `json:"routes"`
+	CreatedAt         string        `json:"created_at"`
+	Sessions          []ESMESession `json:"sessions"`
+	EmergencyServices []string      `json:"emergency_services"`
+	Password          string        `json:"password,omitempty"`
 }
 
 type ESMESession struct {
@@ -78,7 +80,7 @@ func ListESMEs(cfg Config) http.Handler {
 				email, emails[e.UserID] = u.Email, u.Email
 			}
 
-			resp.Items = append(resp.Items, esmeResponse(cfg, e, email))
+			resp.Items = append(resp.Items, esmeResponse(r.Context(), cfg, e, email))
 		}
 
 		writeResponse(w, r, resp, http.StatusOK, cfg.Logger)
@@ -98,7 +100,7 @@ func GetESME(cfg Config) http.Handler {
 			return
 		}
 
-		writeResponse(w, r, esmeResponse(cfg, e, u.Email), http.StatusOK, cfg.Logger)
+		writeResponse(w, r, esmeResponse(r.Context(), cfg, e, u.Email), http.StatusOK, cfg.Logger)
 	})
 }
 
@@ -181,7 +183,7 @@ func CreateESME(a *auth) http.Handler {
 		}
 
 		if errors.Is(err, db.ErrRouteOverlap) {
-			writeError(w, r, http.StatusConflict, "A route overlaps a route of another ESME", nil, cfg.Logger)
+			writeError(w, r, http.StatusConflict, "A route overlaps a route of another ESME or an emergency number", nil, cfg.Logger)
 			return
 		}
 
@@ -193,7 +195,7 @@ func CreateESME(a *auth) http.Handler {
 		p, _ := PrincipalFrom(r.Context())
 		a.audit(r, "create_esme", p.Email, esmeAudit("created", e, u.Email))
 
-		resp := esmeResponse(cfg, e, u.Email)
+		resp := esmeResponse(r.Context(), cfg, e, u.Email)
 		resp.Password = generated
 
 		writeResponse(w, r, resp, http.StatusCreated, cfg.Logger)
@@ -251,7 +253,7 @@ func UpdateESME(a *auth) http.Handler {
 		}
 
 		if errors.Is(err, db.ErrRouteOverlap) {
-			writeError(w, r, http.StatusConflict, "A route overlaps a route of another ESME", nil, cfg.Logger)
+			writeError(w, r, http.StatusConflict, "A route overlaps a route of another ESME or an emergency number", nil, cfg.Logger)
 			return
 		}
 
@@ -269,7 +271,7 @@ func UpdateESME(a *auth) http.Handler {
 			return
 		}
 
-		writeResponse(w, r, esmeResponse(cfg, e, u.Email), http.StatusOK, cfg.Logger)
+		writeResponse(w, r, esmeResponse(r.Context(), cfg, e, u.Email), http.StatusOK, cfg.Logger)
 	})
 }
 
@@ -285,6 +287,13 @@ func DeleteESME(a *auth) http.Handler {
 		err := cfg.ESMEs.DeleteESME(r.Context(), e.ID)
 		if errors.Is(err, db.ErrNotFound) {
 			writeError(w, r, http.StatusNotFound, "ESME not found", nil, cfg.Logger)
+			return
+		}
+
+		if errors.Is(err, db.ErrInUse) {
+			writeError(w, r, http.StatusConflict, "The ESME is used by an emergency service; remove it from the service first",
+				nil, cfg.Logger)
+
 			return
 		}
 
@@ -447,7 +456,7 @@ func esmeChanges(before, after db.ESME, passwordSet bool) string {
 	return fmt.Sprintf("ESME %q updated: %s", after.SystemID, strings.Join(changed, ", "))
 }
 
-func esmeResponse(cfg Config, e db.ESME, email string) ESME {
+func esmeResponse(ctx context.Context, cfg Config, e db.ESME, email string) ESME {
 	resp := ESME{
 		SystemID:        e.SystemID,
 		User:            email,
@@ -455,6 +464,18 @@ func esmeResponse(cfg Config, e db.ESME, email string) ESME {
 		Routes:          make([]string, 0, len(e.Routes)),
 		CreatedAt:       formatTime(e.CreatedAt),
 		Sessions:        []ESMESession{},
+	}
+
+	resp.EmergencyServices = []string{}
+
+	if cfg.Emergency != nil {
+		using, err := cfg.Emergency.EmergencyServicesUsing(ctx, e.ID)
+		if err != nil {
+			cfg.Logger.WarnContext(ctx, "failed to read the emergency services of an ESME", "system_id", e.SystemID,
+				"error", err)
+		}
+
+		resp.EmergencyServices = append(resp.EmergencyServices, using...)
 	}
 
 	for _, p := range e.AllowedNetworks {

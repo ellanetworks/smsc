@@ -13,7 +13,23 @@ import (
 const (
 	notificationExpiry = 10 * time.Second
 	lostSessionsCheck  = 10 * time.Second
+	emergencySweep     = time.Second
 )
+
+func sweepEmergencies(ctx context.Context, esmes *esme.Service) {
+	ticker := time.NewTicker(emergencySweep)
+	defer ticker.Stop()
+
+	for {
+		esmes.SweepEmergencies(ctx)
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
 
 func expireNotifications(ctx context.Context, esmes *esme.Service) {
 	ticker := time.NewTicker(notificationExpiry)

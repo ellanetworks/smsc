@@ -351,6 +351,8 @@ A SIM that rejects a (U)SIM data download message answers with an RP-ERROR whose
 
 ## Routed messages
 
+A short message from a phone to the number of an [emergency service](emergency_texts.md) goes to the service's ESMEs instead, as in [Delivery to ESMEs](emergency_texts.md#delivery-to-esmes), with `priority_flag` `3`. A `submit_sm` to such a number gets `ESME_RINVDSTADR`. A route cannot hold the number of an emergency service.
+
 An ESME account has routes. A short message to a number that matches a route, whatever submitted it (a phone, the API, or an ESME), is stored with the message status `delegated` and delivered to that ESME as `deliver_sm` on one of its receiver or transceiver sessions. A message to a number with no route goes to the phone through the HSS. Routes are managed with the [ESMEs API](api/esmes.md) or the **SMPP** page of the UI.
 
 A route is a number, or a range of two numbers of the same length joined by `-`, lowest first. It matches a recipient of the same number of digits, from its first number to its last, inclusively.

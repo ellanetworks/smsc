@@ -2,6 +2,7 @@ import { apiFetch } from "@/queries/utils";
 
 export interface RetentionSettings {
   days: number;
+  emergency_records_days?: number;
 }
 
 export const getRetention = (): Promise<RetentionSettings> =>

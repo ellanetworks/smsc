@@ -85,6 +85,10 @@ func moDeliver(n db.Notification) (*smpp.DeliverSM, error) {
 		d.Options.UserMessageReference = &reference
 	}
 
+	if n.EmergencyServiceID != 0 {
+		d.PriorityFlag = emergencyPriority
+	}
+
 	if submit.UserDataHeader {
 		d.ESMClass |= esmUDHI
 	}

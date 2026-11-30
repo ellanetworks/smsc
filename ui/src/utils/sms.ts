@@ -87,3 +87,26 @@ export const segmentText = (text: string): Segmentation => {
     (MAX_USER_DATA_OCTETS - CONCAT_HEADER_OCTETS) / 2,
   );
 };
+
+export interface SingleMessage {
+  encoding: TextEncoding;
+  used: number;
+  limit: number;
+  fits: boolean;
+}
+
+export const singleMessage = (text: string): SingleMessage => {
+  const gsm7 = gsm7Sizes(text);
+  if (gsm7) {
+    const used = gsm7.reduce((sum, s) => sum + s, 0);
+    return {
+      encoding: "gsm7",
+      used,
+      limit: MAX_SEPTETS,
+      fits: used <= MAX_SEPTETS,
+    };
+  }
+  const used = ucs2Sizes(text).reduce((sum, s) => sum + s, 0);
+  const limit = MAX_USER_DATA_OCTETS / 2;
+  return { encoding: "ucs2", used, limit, fits: used <= limit };
+};
