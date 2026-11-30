@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,5 +140,34 @@ func backedUpDatabase(t *testing.T, r io.Reader) []byte {
 
 			return b
 		}
+	}
+}
+
+func TestFailedRestoreIsAudited(t *testing.T) {
+	ctx := context.Background()
+
+	store, err := db.Open(ctx, filepath.Join(t.TempDir(), "smsc.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = store.Close() })
+
+	a := &testAPI{}
+
+	cfg := testConfig(t, store)
+	cfg.Backups = backupNode(t, store)
+	cfg.Logger = slog.New(slog.NewJSONHandler(&a.logs, nil))
+	h := api.NewHandler(cfg)
+
+	admin := initialize(t, h)
+
+	if rec := serve(h, request(http.MethodPost, "/api/v1/restore", "not a backup", admin)); rec.Code != http.StatusBadRequest {
+		t.Fatalf("restore of garbage = %d %s", rec.Code, rec.Body)
+	}
+
+	got := a.auditEvents(t, "restore")
+	if len(got) != 1 || !strings.HasPrefix(got[0], testAdmin+": Failed to restore the database from a backup: invalid backup") {
+		t.Fatalf("restore audit events = %q", got)
 	}
 }

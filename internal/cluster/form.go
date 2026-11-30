@@ -141,6 +141,10 @@ type hello struct {
 	Member    *bool  `json:"member,omitempty"`
 }
 
+func (h hello) disowns(clusterID string) bool {
+	return h.State == helloMember && h.Leader && h.ClusterID == clusterID && h.Member != nil && !*h.Member
+}
+
 func (n *Node) selfHello(ctx context.Context) hello {
 	h := hello{
 		NodeID: n.id, Address: n.cfg.Advertise, Expect: n.cfg.BootstrapExpect, Schema: db.SchemaVersion(),
@@ -617,7 +621,7 @@ func (n *Node) probeRemoval(ctx context.Context) {
 	targets = slices.Compact(targets)
 
 	for _, p := range n.helloRound(ctx, targets).peers {
-		if p.Leader && p.ClusterID == clusterID && p.Member != nil && !*p.Member {
+		if p.disowns(clusterID) {
 			n.fence(ctx, p.NodeID)
 			return
 		}

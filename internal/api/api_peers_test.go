@@ -212,9 +212,18 @@ func TestPeerChangesAreAudited(t *testing.T) {
 	a.do(t, http.MethodPut, "/api/v1/diameter/peers/1", `{"addresses": ["192.0.2.10"]}`)
 	a.do(t, http.MethodDelete, "/api/v1/diameter/peers/1", "")
 
-	for _, action := range []string{"create_diameter_peer", "update_diameter_peer", "delete_diameter_peer"} {
-		if !strings.Contains(a.logs.String(), `"action":"`+action+`"`) {
-			t.Errorf("no audit event %s in %s", action, a.logs.String())
+	created := `{"id":1,"host":"dea1.ipx.example.net","addresses":["192.0.2.10","2001:db8::10"],"port":3868,` +
+		`"routes":[{"default":true,"application":"sgd","priority":0},` +
+		`{"realm":"epc.mnc001.mcc001.3gppnetwork.org","application":"s6c","priority":1}]}`
+	updated := `{"id":1,"host":"","addresses":["192.0.2.10"],"port":3868,"routes":[]}`
+
+	for action, want := range map[string]string{
+		"create_diameter_peer": testAdmin + ": Diameter peer 1 created: " + created,
+		"update_diameter_peer": testAdmin + ": Diameter peer 1 updated from " + created + " to " + updated,
+		"delete_diameter_peer": testAdmin + ": Diameter peer 1 deleted: " + updated,
+	} {
+		if got := a.auditEvents(t, action); len(got) != 1 || got[0] != want {
+			t.Errorf("%s events = %q, want %q", action, got, want)
 		}
 	}
 }

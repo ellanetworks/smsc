@@ -56,6 +56,8 @@ func refuse(outcome, format string, args ...any) error {
 	return oidcRefusal{outcome: outcome, detail: clip(fmt.Sprintf(format, args...))}
 }
 
+var errNoLogin = refuse(OIDCFailed, "no login in progress")
+
 func GetOIDCLogin(cfg Config) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		o := cfg.OIDC.Get()
@@ -170,7 +172,7 @@ func (a *auth) oidcAuthenticate(r *http.Request) (*oidc.Client, oidc.Login, oidc
 
 	cookie, err := r.Cookie(OIDCLoginCookieName)
 	if err != nil {
-		return nil, l, oidc.Claims{}, refuse(OIDCFailed, "no login in progress")
+		return nil, l, oidc.Claims{}, errNoLogin
 	}
 
 	l, err = oidc.Open(cfg.OIDCCookieKey(), OIDCLoginCookieName, cookie.Value, cfg.Now())
@@ -333,7 +335,7 @@ func (a *auth) oidcLogIn(w http.ResponseWriter, r *http.Request, c *oidc.Client,
 		a.audit(r, "update_user", u.Email, fmt.Sprintf("Role of %s set to %d from the identity provider", u.Email, u.Role))
 	}
 
-	a.setSessionCookie(w, raw, s.ExpiresAt)
+	a.replaceSessionCookie(w, r, raw, s.ExpiresAt)
 
 	return u, nil
 }
@@ -373,6 +375,10 @@ func (a *auth) oidcDone(w http.ResponseWriter, r *http.Request, who string, link
 	case err == nil && link:
 	case err == nil:
 		a.audit(r, "auth_oidc_login", who, "User logged in through OIDC")
+	case errors.Is(err, errNoLogin):
+		outcome = OIDCFailed
+
+		a.cfg.Logger.DebugContext(r.Context(), "OIDC callback with no login in progress")
 	case errors.As(err, &refusal):
 		outcome = refusal.outcome
 		a.audit(r, "auth_oidc_login", who, "User failed to log in through OIDC: "+refusal.Error())

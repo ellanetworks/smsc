@@ -187,6 +187,7 @@ func (m *keyManager) probeKey() error {
 
 	k, err := m.cfg.Key.load()
 	if err != nil {
+		m.rejectPIN(err)
 		return err
 	}
 

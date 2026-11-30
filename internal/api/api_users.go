@@ -110,7 +110,7 @@ func UpdateMyPassword(a *auth) http.Handler {
 		}
 
 		account := lowerASCII(u.Email)
-		if !a.allowAccount(w, r, account) {
+		if !a.allowAccount(w, r, a.failures, account) {
 			return
 		}
 

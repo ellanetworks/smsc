@@ -135,7 +135,7 @@ func UpdateOIDC(a *auth) http.Handler {
 			}
 
 			if err != nil {
-				writeError(w, r, http.StatusBadGateway, clip(err.Error()), nil, cfg.Logger)
+				writeError(w, r, http.StatusBadGateway, clip(err.Error()), withStatusBody(err), cfg.Logger)
 				return
 			}
 		}
@@ -156,6 +156,15 @@ func UpdateOIDC(a *auth) http.Handler {
 		a.audit(r, "update_oidc", p.Email, oidcChanges(current, updated))
 		writeResponse(w, r, oidcResponse(updated), http.StatusOK, cfg.Logger)
 	})
+}
+
+func withStatusBody(err error) error {
+	var status *oidc.StatusError
+	if errors.As(err, &status) {
+		return fmt.Errorf("%w, body %q", err, status.Body)
+	}
+
+	return err
 }
 
 func oidcResponse(o db.OIDC) OIDCSettings {

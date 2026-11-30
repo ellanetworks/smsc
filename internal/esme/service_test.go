@@ -276,6 +276,55 @@ func TestSubmitStoresSMPP(t *testing.T) {
 	}
 }
 
+type revokingStore struct {
+	Store
+	revoke func()
+}
+
+func (s revokingStore) OpenSMPPSession(ctx context.Context, sess db.SMPPSession, limit int) error {
+	s.revoke()
+	return s.Store.OpenSMPPSession(ctx, sess, limit)
+}
+
+func TestRevocationDuringABind(t *testing.T) {
+	tests := []struct {
+		name   string
+		revoke func(*Service, int64)
+		closed bool
+	}{
+		{name: "the ESME", revoke: func(s *Service, id int64) { s.CloseESME(id) }, closed: true},
+		{name: "all ESMEs", revoke: func(s *Service, _ int64) { s.CloseAll() }, closed: true},
+		{name: "another ESME", revoke: func(s *Service, id int64) { s.CloseESME(id + 1) }},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newTestEnv(t, nil)
+			env.service.Accounts = &fakeAccounts{}
+			env.service.Store = revokingStore{Store: env.store, revoke: func() { tc.revoke(env.service, env.esme.ID) }}
+
+			out := env.service.Authenticate(context.Background(), bindRequest(smpp.CmdBindTransceiver, "ota", "secret",
+				"127.0.0.1:4000"))
+
+			sess, ok := out.Data.(*Session)
+			if out.Status != smpp.StatusOK || !ok {
+				t.Fatalf("Authenticate = %+v", out)
+			}
+
+			conn := newFakeConn()
+			env.service.attach(sess, conn)
+
+			if conn.closed.Load() != tc.closed {
+				t.Fatalf("session closed = %t, want %t", conn.closed.Load(), tc.closed)
+			}
+
+			if bound := len(env.service.Sessions(env.esme.ID)) == 1; bound == tc.closed {
+				t.Fatalf("session listed = %t, want %t", bound, !tc.closed)
+			}
+		})
+	}
+}
+
 func TestCloseESMEWithoutABind(t *testing.T) {
 	env := newTestEnv(t, nil)
 	accounts := &fakeAccounts{}

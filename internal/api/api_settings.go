@@ -1,12 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/ellanetworks/smsc/internal/numbering"
@@ -49,8 +51,10 @@ func GetOperator(cfg Config) http.Handler {
 	})
 }
 
-func UpdateOperator(cfg Config) http.Handler {
-	return updateHandler(cfg, "operator", func(ctx context.Context, p OperatorSettings) error {
+func UpdateOperator(a *auth) http.Handler {
+	cfg := a.cfg
+
+	return updateHandler(a, "operator", func(ctx context.Context, p OperatorSettings) error {
 		address, ok := e164Digits(p.ServiceCentreAddress)
 		if !ok {
 			return invalid(errors.New("service_centre_address must be an E.164 number such as +15550000000"))
@@ -81,8 +85,10 @@ func GetDelivery(cfg Config) http.Handler {
 	})
 }
 
-func UpdateDelivery(cfg Config) http.Handler {
-	return updateHandler(cfg, "delivery", func(ctx context.Context, p DeliverySettings) error {
+func UpdateDelivery(a *auth) http.Handler {
+	cfg := a.cfg
+
+	return updateHandler(a, "delivery", func(ctx context.Context, p DeliverySettings) error {
 		if !validValidity(p.DefaultValiditySeconds) {
 			return invalid(fmt.Errorf("default_validity_seconds must be between 1 and %d", maxValiditySeconds))
 		}
@@ -110,8 +116,10 @@ func GetRetention(cfg Config) http.Handler {
 	})
 }
 
-func UpdateRetention(cfg Config) http.Handler {
-	return updateHandler(cfg, "retention", func(ctx context.Context, p RetentionSettings) error {
+func UpdateRetention(a *auth) http.Handler {
+	cfg := a.cfg
+
+	return updateHandler(a, "retention", func(ctx context.Context, p RetentionSettings) error {
 		if p.Days < 1 || p.Days > maxSeconds/int64(day/time.Second) {
 			return invalid(fmt.Errorf("days must be between 1 and %d", maxSeconds/int64(day/time.Second)))
 		}
@@ -128,9 +136,11 @@ type invalidError struct{ error }
 
 func invalid(err error) error { return invalidError{err} }
 
-func updateHandler[P any](cfg Config, subject string, apply func(context.Context, P) error,
+func updateHandler[P any](a *auth, subject string, apply func(context.Context, P) error,
 	respond func(settings.Settings) any,
 ) http.Handler {
+	cfg := a.cfg
+
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var params P
 
@@ -141,6 +151,8 @@ func updateHandler[P any](cfg Config, subject string, apply func(context.Context
 			writeError(w, r, http.StatusBadRequest, "Invalid request data", err, cfg.Logger)
 			return
 		}
+
+		before := respond(cfg.Settings.Get())
 
 		if err := apply(r.Context(), params); err != nil {
 			if bad := (invalidError{}); errors.As(err, &bad) {
@@ -158,8 +170,25 @@ func updateHandler[P any](cfg Config, subject string, apply func(context.Context
 			return
 		}
 
-		writeResponse(w, r, respond(cfg.Settings.Get()), http.StatusOK, cfg.Logger)
+		after := respond(cfg.Settings.Get())
+
+		p, _ := PrincipalFrom(r.Context())
+		a.audit(r, "update_"+subject, p.Email, settingsChanges(subject, before, after))
+		writeResponse(w, r, after, http.StatusOK, cfg.Logger)
 	})
+}
+
+func settingsChanges(subject string, before, after any) string {
+	was, _ := json.Marshal(before)
+	now, _ := json.Marshal(after)
+
+	name := strings.ToUpper(subject[:1]) + subject[1:]
+
+	if bytes.Equal(was, now) {
+		return fmt.Sprintf("%s settings saved unchanged: %s", name, now)
+	}
+
+	return fmt.Sprintf("%s settings changed from %s to %s", name, was, now)
 }
 
 func validSeconds(seconds int64) bool {

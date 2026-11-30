@@ -145,6 +145,7 @@ type oidcLogin struct {
 	cookie   func(c *http.Cookie) *http.Cookie
 	between  func()
 	link     *http.Cookie
+	session  *http.Cookie
 	access   string
 }
 
@@ -273,7 +274,7 @@ func (a *testAPI) oidcLogin(t *testing.T, idp *fakeIdP, l oidcLogin) oidcResult 
 		cookie = l.cookie(cookie)
 	}
 
-	return a.oidcCallback(t, browser, callback, cookie, l.link)
+	return a.oidcCallback(t, browser, callback, cookie, l.link, l.session)
 }
 
 func (a *testAPI) oidcCallback(t *testing.T, browser string, callback url.Values, cookies ...*http.Cookie) oidcResult {
@@ -577,7 +578,7 @@ func TestOIDCLoginRefusals(t *testing.T) {
 				t.Fatalf("session cookie %v with outcome %q", res.session, res.outcome)
 			}
 
-			if tc.outcome != "success" {
+			if tc.outcome != "success" && name != "no login cookie" {
 				events := a.auditEvents(t, "auth_oidc_login")
 				if len(events) == 0 || !strings.Contains(events[len(events)-1], tc.outcome+": ") {
 					t.Fatalf("audit events = %q", events)
@@ -932,4 +933,54 @@ func atHash(access string) string {
 	sum := sha256.Sum256([]byte(access))
 
 	return base64.RawURLEncoding.EncodeToString(sum[:len(sum)/2])
+}
+
+func TestOIDCLoginEndsThePreviousSessionOfTheBrowser(t *testing.T) {
+	a := newTestAPI(t, fakeDiameter{})
+	idp := newFakeIdP(t)
+	a.configureOIDC(t, idp, nil)
+	a.createSSOUser(t, "nm@example.com", db.RoleNetworkManager)
+
+	previous := a.oidcLogin(t, idp, oidcLogin{})
+	if previous.outcome != "success" {
+		t.Fatalf("first login: %q", previous.outcome)
+	}
+
+	res := a.oidcLogin(t, idp, oidcLogin{session: previous.session})
+	if res.outcome != "success" || res.session == nil {
+		t.Fatalf("second login: %q", res.outcome)
+	}
+
+	if code := a.refresh(t, previous.session); code != http.StatusUnauthorized {
+		t.Errorf("refresh with the replaced session = %d, want %d", code, http.StatusUnauthorized)
+	}
+
+	if code := a.refresh(t, res.session); code != http.StatusOK {
+		t.Errorf("refresh with the new session = %d, want %d", code, http.StatusOK)
+	}
+}
+
+func TestOIDCCallbackWithoutLoginIsNotAudited(t *testing.T) {
+	a := newTestAPI(t, fakeDiameter{})
+	idp := newFakeIdP(t)
+	a.configureOIDC(t, idp, nil)
+
+	for range 3 {
+		if res := a.oidcCallback(t, newBrowser(), url.Values{"code": {"code"}, "state": {"state"}}, nil); res.outcome != "failed" {
+			t.Fatalf("callback without a login cookie: %q", res.outcome)
+		}
+	}
+
+	if got := a.auditEvents(t, "auth_oidc_login"); len(got) != 0 {
+		t.Fatalf("audit events = %q", got)
+	}
+
+	forged := &http.Cookie{Name: api.OIDCLoginCookieName, Value: "forged"}
+	if res := a.oidcCallback(t, newBrowser(), url.Values{"code": {"code"}, "state": {"state"}}, forged); res.outcome != "failed" {
+		t.Fatalf("callback with a forged login cookie: %q", res.outcome)
+	}
+
+	if got := a.auditEvents(t, "auth_oidc_login"); len(got) != 1 {
+		t.Fatalf("audit events = %q", got)
+	}
 }

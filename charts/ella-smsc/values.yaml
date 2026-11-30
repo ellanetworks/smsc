@@ -62,6 +62,12 @@ ingress:
 
 networkPolicy:
   enabled: true
+  api:
+    from: []
+  diameter:
+    from: []
+  smpp:
+    from: []
 
 persistence:
   size: 10Gi

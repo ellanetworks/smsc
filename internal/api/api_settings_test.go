@@ -181,3 +181,49 @@ func TestMessageRetention(t *testing.T) {
 		t.Fatalf("retention changed after rejected updates: %s", result)
 	}
 }
+
+func TestSettingsChangesAreAudited(t *testing.T) {
+	a := newTestAPI(t, fakeDiameter{})
+
+	for path, body := range map[string]string{
+		"/api/v1/operator":           validOperator,
+		"/api/v1/delivery":           validDelivery,
+		"/api/v1/messages/retention": `{"days": 1}`,
+	} {
+		if code, _, errMsg := a.do(t, http.MethodPut, path, body); code != http.StatusOK {
+			t.Fatalf("PUT %s = %d %q", path, code, errMsg)
+		}
+	}
+
+	if code, _, _ := a.do(t, http.MethodPut, "/api/v1/messages/retention", `{"days": 0}`); code != http.StatusBadRequest {
+		t.Fatalf("invalid PUT retention = %d", code)
+	}
+
+	for action, want := range map[string]string{
+		"update_operator": testAdmin + `: Operator settings changed from {"mcc":"001","mnc":"01",` +
+			`"service_centre_address":"+15550000000","numbering":{"country_code":"1","national_prefix":"1",` +
+			`"international_prefix":"011"}} to {"mcc":"208","mnc":"10","service_centre_address":"+33600000000",` +
+			`"numbering":{"country_code":"33","national_prefix":"0","international_prefix":"00"}}`,
+		"update_delivery": testAdmin + `: Delivery settings changed from {"default_validity_seconds":86400,` +
+			`"retry_intervals_seconds":[60,300,900,3600]} to {"default_validity_seconds":172800,"retry_intervals_seconds":[30,600]}`,
+	} {
+		if got := a.auditEvents(t, action); len(got) != 1 || got[0] != want {
+			t.Errorf("%s events = %q, want %q", action, got, want)
+		}
+	}
+
+	got := a.auditEvents(t, "update_retention")
+	if len(got) != 1 || !strings.HasPrefix(got[0], testAdmin+`: Retention settings changed from {"days":`) ||
+		!strings.HasSuffix(got[0], ` to {"days":1}`) {
+		t.Fatalf("update_retention events = %q", got)
+	}
+
+	if code, _, _ := a.do(t, http.MethodPut, "/api/v1/messages/retention", `{"days": 1}`); code != http.StatusOK {
+		t.Fatalf("second PUT retention = %d", code)
+	}
+
+	if got := a.auditEvents(t, "update_retention"); len(got) != 2 ||
+		got[1] != testAdmin+`: Retention settings saved unchanged: {"days":1}` {
+		t.Fatalf("update_retention events = %q", got)
+	}
+}

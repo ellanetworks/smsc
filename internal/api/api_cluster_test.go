@@ -101,6 +101,33 @@ func TestJoinClusterHidesDialErrors(t *testing.T) {
 	}
 }
 
+type ttlCluster struct {
+	fakeCluster
+	ttl *time.Duration
+}
+
+func (c ttlCluster) MintToken(_ context.Context, ttl time.Duration) (cluster.Token, error) {
+	*c.ttl = ttl
+	return cluster.Token{}, nil
+}
+
+func TestCreateJoinTokenTTLDoesNotOverflow(t *testing.T) {
+	var got time.Duration
+
+	cfg := testConfig(t, openStore(t))
+	cfg.Cluster = ttlCluster{ttl: &got}
+	h := api.NewHandler(cfg)
+	token := initialize(t, h)
+
+	for _, ttl := range []string{"18446747674", "-18446747674", "9223372036854775807", "-9223372036854775808"} {
+		serve(h, request(http.MethodPost, "/api/v1/cluster/tokens", `{"ttl_seconds": `+ttl+`}`, token))
+
+		if got >= pki.MinTokenTTL && got <= pki.MaxTokenTTL {
+			t.Errorf("ttl_seconds %s became %s, want a lifetime out of range", ttl, got)
+		}
+	}
+}
+
 func TestRemovedNodeAnswersGone(t *testing.T) {
 	h := clusterHandler(t, cluster.ErrRemoved)
 	token := initialize(t, h)

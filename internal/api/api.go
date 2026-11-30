@@ -135,7 +135,7 @@ func routes(cfg Config, a *auth) []route {
 		{"GET /api/v1/messages", PermReadMessage, ListMessages(cfg)},
 		{"GET /api/v1/messages/counts", PermReadMessage, CountMessages(cfg)},
 		{"GET /api/v1/messages/retention", PermReadRetention, GetRetention(cfg)},
-		{"PUT /api/v1/messages/retention", PermUpdateRetention, UpdateRetention(cfg)},
+		{"PUT /api/v1/messages/retention", PermUpdateRetention, UpdateRetention(a)},
 		{"GET /api/v1/messages/{id}", PermReadMessage, GetMessage(cfg)},
 		{"GET /api/v1/messages/{id}/content", PermReadMessageContent, GetMessageContent(cfg, a)},
 		{"GET /api/v1/messages/{id}/attempts", PermReadMessage, ListMessageAttempts(cfg)},
@@ -151,9 +151,9 @@ func routes(cfg Config, a *auth) []route {
 		{"PUT /api/v1/esmes/{system_id}", PermUpdateESME, a.needsLogin(UpdateESME(a))},
 		{"DELETE /api/v1/esmes/{system_id}", PermUpdateESME, a.needsLogin(DeleteESME(a))},
 		{"GET /api/v1/operator", PermReadOperator, GetOperator(cfg)},
-		{"PUT /api/v1/operator", PermUpdateOperator, UpdateOperator(cfg)},
+		{"PUT /api/v1/operator", PermUpdateOperator, UpdateOperator(a)},
 		{"GET /api/v1/delivery", PermReadDelivery, GetDelivery(cfg)},
-		{"PUT /api/v1/delivery", PermUpdateDelivery, UpdateDelivery(cfg)},
+		{"PUT /api/v1/delivery", PermUpdateDelivery, UpdateDelivery(a)},
 		{"GET /api/v1/oidc", PermReadOIDC, GetOIDC(cfg)},
 		{"PUT /api/v1/oidc", PermUpdateOIDC, a.needsLogin(UpdateOIDC(a))},
 
@@ -307,6 +307,10 @@ func securityHeaders(cfg Config, next http.Handler) http.Handler {
 
 		if cfg.SecureCookie {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
 		}
 
 		next.ServeHTTP(w, r)

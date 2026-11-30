@@ -84,6 +84,7 @@ type Session struct {
 	conn     Conn
 	inflight int
 	closed   bool
+	epoch    uint64
 }
 
 type SessionInfo struct {
@@ -140,6 +141,9 @@ type Service struct {
 	mu              sync.Mutex
 	sessions        map[uint64]*Session
 	opened          map[uint64]bool
+	epoch           uint64
+	revoked         map[int64]uint64
+	revokedAll      uint64
 	synced          bool
 	loggedSyncBlock bool
 	draining        bool
@@ -166,6 +170,7 @@ func (s *Service) init() {
 		s.wake = make(chan struct{}, 1)
 		s.sessions = map[uint64]*Session{}
 		s.opened = map[uint64]bool{}
+		s.revoked = map[int64]uint64{}
 	})
 }
 
@@ -260,6 +265,10 @@ func (s *Service) bind(ctx context.Context, id uint64, remote netip.AddrPort, b 
 		return nil, "interface_version 0x" + strconv.FormatUint(uint64(b.InterfaceVersion), 16) + " is earlier than 3.4", nil
 	}
 
+	s.mu.Lock()
+	epoch := s.epoch
+	s.mu.Unlock()
+
 	e, err := s.Store.GetESMEBySystemID(ctx, b.SystemID)
 	if err != nil && !errors.Is(err, db.ErrNotFound) {
 		return nil, "", fmt.Errorf("get ESME: %w", err)
@@ -339,7 +348,7 @@ func (s *Service) bind(ctx context.Context, id uint64, remote netip.AddrPort, b 
 		return nil, "", fmt.Errorf("record the SMPP session: %w", err)
 	}
 
-	return &Session{ID: id, ESME: e, UserID: u.ID, BindType: bindType, Remote: remote}, "", nil
+	return &Session{ID: id, ESME: e, UserID: u.ID, BindType: bindType, Remote: remote, epoch: epoch}, "", nil
 }
 
 func (s *Service) forget(id uint64) {
@@ -657,6 +666,13 @@ func (s *Service) attach(sess *Session, conn Conn) {
 	s.init()
 
 	s.mu.Lock()
+	if s.revoked[sess.ESME.ID] > sess.epoch || s.revokedAll > sess.epoch {
+		s.mu.Unlock()
+		conn.Close()
+
+		return
+	}
+
 	sess.conn = conn
 	s.sessions[sess.ID] = sess
 	s.mu.Unlock()
@@ -682,6 +698,11 @@ func (s *Service) detach(sess *Session) {
 func (s *Service) CloseESME(esmeID int64) {
 	s.init()
 
+	s.mu.Lock()
+	s.epoch++
+	s.revoked[esmeID] = s.epoch
+	s.mu.Unlock()
+
 	if s.Accounts != nil {
 		s.Accounts.CloseAccount(accountOf(esmeID))
 	}
@@ -691,6 +712,12 @@ func (s *Service) CloseESME(esmeID int64) {
 
 func (s *Service) CloseAll() {
 	s.init()
+
+	s.mu.Lock()
+	s.epoch++
+	s.revokedAll = s.epoch
+	s.mu.Unlock()
+
 	s.closeWhere(func(*Session) bool { return true })
 }
 

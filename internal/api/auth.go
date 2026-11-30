@@ -155,6 +155,7 @@ type auth struct {
 	dummyHash  []byte
 	logins     *ratelimit.Limiter
 	failures   *ratelimit.Limiter
+	outsiders  *ratelimit.Limiter
 	bcrypt     chan struct{}
 	initialize sync.Mutex
 
@@ -176,6 +177,7 @@ func newAuth(cfg Config) *auth {
 		dummyHash: dummy,
 		logins:    ratelimit.New(LoginRateLimit, LoginRateWindow, cfg.Now),
 		failures:  ratelimit.New(AccountFailureLimit, AccountFailureWindow, cfg.Now),
+		outsiders: ratelimit.New(AccountFailureLimit, AccountFailureWindow, cfg.Now),
 		bcrypt:    make(chan struct{}, runtime.GOMAXPROCS(0)),
 		touched:   map[int64]time.Time{},
 	}
@@ -431,9 +433,19 @@ func (a *auth) startSession(w http.ResponseWriter, r *http.Request, u db.User) (
 		return 0, err
 	}
 
-	a.setSessionCookie(w, raw, s.ExpiresAt)
+	a.replaceSessionCookie(w, r, raw, s.ExpiresAt)
 
 	return id, nil
+}
+
+func (a *auth) replaceSessionCookie(w http.ResponseWriter, r *http.Request, raw []byte, expiresAt time.Time) {
+	if hash := a.sessionHash(r); hash != nil {
+		if err := a.cfg.Auth.DeleteSessionByTokenHash(r.Context(), hash); err != nil {
+			a.cfg.Logger.WarnContext(r.Context(), "failed to delete the previous session", "error", err)
+		}
+	}
+
+	a.setSessionCookie(w, raw, expiresAt)
 }
 
 func (a *auth) newSession(method db.SessionMethod, lifetime time.Duration) ([]byte, db.NewSession) {

@@ -3,6 +3,7 @@ package listener
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -182,5 +183,131 @@ func TestRemovedCertificateIsFenced(t *testing.T) {
 
 	if _, err := unknown.Read(make([]byte, 1)); err == nil {
 		t.Fatal("an unknown certificate was accepted")
+	}
+}
+
+func (l *Listener) pendingConns() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	return l.pending
+}
+
+func waitPending(t *testing.T, l *Listener, want int) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for l.pendingConns() != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d connections in the handshake, want %d", l.pendingConns(), want)
+		}
+
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func stall(t *testing.T, l *Listener, from string) net.Conn {
+	t.Helper()
+
+	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}
+
+	c, err := d.DialContext(t.Context(), "tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = c.Close() })
+
+	return c
+}
+
+func refused(c net.Conn) bool {
+	_ = c.SetReadDeadline(time.Now().Add(time.Second))
+
+	_, err := c.Read(make([]byte, 1))
+
+	var ne net.Error
+
+	return err != nil && (!errors.As(err, &ne) || !ne.Timeout())
+}
+
+func TestPendingHandshakeLimits(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		all, each     int
+		second, third string
+		refused       bool
+	}{
+		{"in all", 2, 16, "127.0.0.2", "127.0.0.3", true},
+		{"per address", 512, 2, "127.0.0.1", "127.0.0.1", true},
+		{"another address", 512, 2, "127.0.0.1", "127.0.0.3", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client, _ := newTestListener(t, nil)
+			server, serverCert := newTestListener(t, nil)
+			serverFP := pki.Fingerprint(serverCert.Leaf)
+
+			server.mu.Lock()
+			server.maxPending, server.maxPendingPerAddr = tt.all, tt.each
+			server.mu.Unlock()
+
+			join := server.Stream(ALPNJoin, "")
+
+			t.Cleanup(func() { _ = join.Close() })
+
+			go echo(join)
+
+			first := stall(t, server, "127.0.0.1")
+			second := stall(t, server, tt.second)
+
+			waitPending(t, server, 2)
+
+			third := stall(t, server, tt.third)
+			if got := refused(third); got != tt.refused {
+				t.Fatalf("third connection refused = %v, want %v", got, tt.refused)
+			}
+
+			_ = first.Close()
+			_ = second.Close()
+			_ = third.Close()
+
+			waitPending(t, server, 0)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			t.Cleanup(cancel)
+
+			conn, _, err := client.Dial(ctx, server.Addr().String(), ALPNJoin, func(fp string) (string, bool) {
+				return AnyNode, fp == serverFP
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			t.Cleanup(func() { _ = conn.Close() })
+
+			roundTrip(t, conn, "handshaken")
+
+			if n := server.pendingConns(); n != 0 {
+				t.Fatalf("%d connections in the handshake after it completed, want 0", n)
+			}
+		})
+	}
+}
+
+func TestSourcePrefix(t *testing.T) {
+	for addr, want := range map[string]string{
+		"192.0.2.7:1":              "192.0.2.7/32",
+		"[::ffff:192.0.2.7]:1":     "192.0.2.7/32",
+		"[2001:db8:1:2:3:4:5:6]:1": "2001:db8:1:2::/64",
+		"[fe80::1%eth0]:1":         "fe80::/64",
+	} {
+		ta, err := net.ResolveTCPAddr("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := sourcePrefix(ta).String(); got != want {
+			t.Errorf("sourcePrefix(%s) = %s, want %s", addr, got, want)
+		}
 	}
 }

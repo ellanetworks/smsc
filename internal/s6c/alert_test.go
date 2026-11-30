@@ -110,6 +110,35 @@ func TestAlertServiceCentreIgnored(t *testing.T) {
 	}
 }
 
+type levels struct {
+	slog.Handler
+	warnings int
+}
+
+func (l *levels) Enabled(context.Context, slog.Level) bool { return true }
+
+func (l *levels) Handle(_ context.Context, r slog.Record) error {
+	if r.Level >= slog.LevelWarn {
+		l.warnings++
+	}
+
+	return nil
+}
+
+func TestAlertForAnotherServiceCentreWarnsOnce(t *testing.T) {
+	logs := &levels{}
+	h := newAlertHandler(&alerts{})
+	h.Logger = slog.New(logs)
+
+	for range 3 {
+		h.ServeDiameter(context.Background(), nil, alr(t, scAddressAVP(t, "5155000001f0"), userIdentifier(t, "5155210300f2")))
+	}
+
+	if logs.warnings != 1 {
+		t.Fatalf("warnings = %d, want 1", logs.warnings)
+	}
+}
+
 func TestAlertServiceCentreErrors(t *testing.T) {
 	tests := map[string]struct {
 		avps  []diameter.AVP

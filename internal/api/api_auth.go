@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ellanetworks/smsc/internal/db"
+	"github.com/ellanetworks/smsc/internal/ratelimit"
 )
 
 const maxAuthBody = 4 << 10
@@ -59,14 +60,19 @@ func Login(a *auth) http.Handler {
 			return
 		}
 
-		account := lowerASCII(params.Email)
-		if !a.allowAccount(w, r, account) {
-			return
-		}
-
 		u, err := cfg.Auth.GetUser(r.Context(), params.Email)
 		if err != nil && !errors.Is(err, db.ErrNotFound) {
 			writeError(w, r, http.StatusInternalServerError, "Failed to log in", err, cfg.Logger)
+			return
+		}
+
+		failures := a.failures
+		if err != nil {
+			failures = a.outsiders
+		}
+
+		account := lowerASCII(params.Email)
+		if !a.allowAccount(w, r, failures, account) {
 			return
 		}
 
@@ -82,7 +88,7 @@ func Login(a *auth) http.Handler {
 		}
 
 		if !ok || err != nil || u.PasswordHash == "" {
-			a.failures.Allow(account)
+			failures.Allow(account)
 			a.audit(r, "auth_login", params.Email, "User failed to log in")
 			writeError(w, r, http.StatusUnauthorized, "The email or password is incorrect. Try again.", nil, cfg.Logger)
 
@@ -117,8 +123,8 @@ func (a *auth) allowLogin(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-func (a *auth) allowAccount(w http.ResponseWriter, r *http.Request, account string) bool {
-	if !a.failures.Exceeded(account) {
+func (a *auth) allowAccount(w http.ResponseWriter, r *http.Request, failures *ratelimit.Limiter, account string) bool {
+	if !failures.Exceeded(account) {
 		return true
 	}
 
@@ -309,8 +315,14 @@ func Initialize(a *auth) http.Handler {
 		if u.ID, err = cfg.Auth.CreateUser(r.Context(), db.NewUser{
 			Email: u.Email, Role: u.Role,
 			PasswordHash: u.PasswordHash,
-		}, MaxNumUsers); err != nil {
+		}, 1); err != nil {
+			if errors.Is(err, db.ErrTooManyUsers) {
+				writeError(w, r, http.StatusForbidden, "System already initialized", nil, cfg.Logger)
+				return
+			}
+
 			writeError(w, r, http.StatusInternalServerError, "Failed to create the first user", err, cfg.Logger)
+
 			return
 		}
 

@@ -56,6 +56,12 @@ func Restore(a *auth) http.Handler {
 		_ = rc.SetWriteDeadline(time.Time{})
 
 		err := cfg.Backups.Restore(r.Context(), r.Body)
+		p, _ := PrincipalFrom(r.Context())
+
+		if err != nil {
+			a.audit(r, "restore", p.Email, "Failed to restore the database from a backup: "+restoreFailure(err))
+		}
+
 		if notLeader(w, r, cfg, err) {
 			return
 		}
@@ -75,8 +81,20 @@ func Restore(a *auth) http.Handler {
 			return
 		}
 
-		p, _ := PrincipalFrom(r.Context())
 		a.audit(r, "restore", p.Email, "Database restored from a backup")
 		writeResponse(w, r, SuccessResponse{Message: "Backup restored successfully"}, http.StatusOK, cfg.Logger)
 	})
+}
+
+func restoreFailure(err error) string {
+	var le *cluster.LeaderError
+
+	switch {
+	case errors.Is(err, cluster.ErrInvalidBackup), errors.Is(err, cluster.ErrUnrestorableBackup):
+		return err.Error()
+	case errors.As(err, &le), errors.Is(err, cluster.ErrNotLeader):
+		return "not the cluster leader"
+	default:
+		return "internal error"
+	}
 }

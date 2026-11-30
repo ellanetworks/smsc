@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -31,6 +32,7 @@ type Cluster interface {
 
 const (
 	defaultTokenTTL = 30 * time.Minute
+	maxTTLSeconds   = math.MaxInt64 / int(time.Second)
 	maxJoinBody     = 16 << 10
 )
 
@@ -146,7 +148,7 @@ func CreateJoinToken(a *auth) http.Handler {
 
 		ttl := defaultTokenTTL
 		if params.TTLSeconds != 0 {
-			ttl = time.Duration(params.TTLSeconds) * time.Second
+			ttl = time.Duration(min(max(params.TTLSeconds, -maxTTLSeconds), maxTTLSeconds)) * time.Second
 		}
 
 		token, err := cfg.Cluster.MintToken(r.Context(), ttl)

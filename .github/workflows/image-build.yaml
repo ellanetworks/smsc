@@ -17,7 +17,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: canonical/craft-actions/rockcraft/pack@279a0d87417f4db8e3d65f09884bd573a5f6b87a # main
         id: rockcraft
@@ -31,7 +31,7 @@ jobs:
           docker save -o ellasmsc_latest-${{ matrix.arch }}.tar ella-smsc:latest
 
       - name: Upload container image to GitHub Artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ellasmsc-image-${{ matrix.arch }}
           path: ellasmsc_latest-${{ matrix.arch }}.tar

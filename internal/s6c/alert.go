@@ -3,6 +3,8 @@ package s6c
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
+	"time"
 
 	"github.com/ellanetworks/core/diameter"
 	"github.com/ellanetworks/core/diameter/s6c"
@@ -10,11 +12,15 @@ import (
 	"github.com/ellanetworks/smsc/internal/settings"
 )
 
+const mismatchLogWindow = time.Minute
+
 type AlertHandler struct {
 	Identity func() diameter.Identity
 	Settings func() settings.Settings
 	Alert    func(ctx context.Context, msisdn string) error
 	Logger   *slog.Logger
+
+	warned atomic.Int64
 }
 
 func (h *AlertHandler) ServeDiameter(ctx context.Context, _ *diameter.Conn, req *diameter.Message) *diameter.Message {
@@ -24,7 +30,7 @@ func (h *AlertHandler) ServeDiameter(ctx context.Context, _ *diameter.Conn, req 
 	}
 
 	if alert.ServiceCentreAddress != h.Settings().Operator.ServiceCentreAddress {
-		h.Logger.WarnContext(ctx, "ignoring alert for another service centre", slog.String("sc_address", alert.ServiceCentreAddress))
+		h.logMismatch(ctx, alert.ServiceCentreAddress)
 		return h.answer(req, diameter.ResultSuccess)
 	}
 
@@ -42,6 +48,17 @@ func (h *AlertHandler) ServeDiameter(ctx context.Context, _ *diameter.Conn, req 
 	h.Logger.DebugContext(ctx, "recipient alerted", slog.String("msisdn", msisdn))
 
 	return h.answer(req, diameter.ResultSuccess)
+}
+
+func (h *AlertHandler) logMismatch(ctx context.Context, scAddress string) {
+	now, last := time.Now().UnixNano(), h.warned.Load()
+
+	level := slog.LevelDebug
+	if now-last >= int64(mismatchLogWindow) && h.warned.CompareAndSwap(last, now) {
+		level = slog.LevelWarn
+	}
+
+	h.Logger.Log(ctx, level, "ignoring alert for another service centre", slog.String("sc_address", scAddress))
 }
 
 func (h *AlertHandler) answer(req *diameter.Message, resultCode uint32) *diameter.Message {

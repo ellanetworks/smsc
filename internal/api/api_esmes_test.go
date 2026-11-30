@@ -558,6 +558,12 @@ func TestESMEChangesAreAudited(t *testing.T) {
 		t.Fatalf("PUT = %d", code)
 	}
 
+	for _, body := range []string{`{"allowed_networks": [], "routes": ["4000"]}`, `{"allowed_networks": []}`} {
+		if code, _, _ := a.do(t, http.MethodPut, "/api/v1/esmes/ota", body); code != http.StatusOK {
+			t.Fatalf("PUT %s = %d", body, code)
+		}
+	}
+
 	if code, _, _ := a.do(t, http.MethodDelete, "/api/v1/esmes/ota", ""); code != http.StatusOK {
 		t.Fatalf("DELETE = %d", code)
 	}
@@ -572,7 +578,11 @@ func TestESMEChangesAreAudited(t *testing.T) {
 
 	for action, want := range map[string][]string{
 		"create_esme": {testAdmin + `: ESME "ota" created for ota@example.com`},
-		"update_esme": {testAdmin + `: ESME "ota" updated`},
+		"update_esme": {
+			testAdmin + `: ESME "ota" updated: allowed networks from [10.1.0.0/24 2001:db8::/32] to [], password set`,
+			testAdmin + `: ESME "ota" updated: routes from [] to [4000]`,
+			testAdmin + `: ESME "ota" saved unchanged`,
+		},
 		"delete_esme": {testAdmin + `: ESME "ota" deleted`},
 	} {
 		if got := a.auditEvents(t, action); !slices.Equal(got, want) {
