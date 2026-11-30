@@ -382,7 +382,7 @@ func (a *auth) checkAccessToken(ctx context.Context, token string) (int64, error
 	}
 
 	s, err := a.cfg.Auth.GetSession(ctx, c.SessionID)
-	if errors.Is(err, db.ErrNotFound) && c.Index > a.cfg.Auth.AppliedIndex() {
+	if errors.Is(err, db.ErrNotFound) {
 		wait, cancel := context.WithTimeout(ctx, catchUpTimeout)
 		defer cancel()
 
