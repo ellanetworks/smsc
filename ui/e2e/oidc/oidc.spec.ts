@@ -186,7 +186,7 @@ test("single sign-on is not enabled for a realm Keycloak does not have", async (
   });
 
   expect(response.status()).toBe(502);
-  expect(await response.text()).toContain("Realm does not exist");
+  expect(await response.text()).toContain("HTTP 404 Not Found");
 });
 
 test("an admin configures single sign-on in the UI", async ({
