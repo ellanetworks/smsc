@@ -17,6 +17,8 @@ const maxSeconds = math.MaxInt64 / int64(time.Second)
 
 const maxValiditySeconds = 10 * 365 * 24 * 60 * 60
 
+const maxSettingsBody = 64 << 10
+
 type OperatorSettings struct {
 	MCC                  string            `json:"mcc"`
 	MNC                  string            `json:"mnc"`
@@ -132,7 +134,7 @@ func updateHandler[P any](cfg Config, subject string, apply func(context.Context
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var params P
 
-		dec := json.NewDecoder(r.Body)
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSettingsBody))
 		dec.DisallowUnknownFields()
 
 		if err := dec.Decode(&params); err != nil {

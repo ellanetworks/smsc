@@ -841,3 +841,46 @@ func TestStrings(t *testing.T) {
 		t.Error("Response/IsResponse")
 	}
 }
+
+type readSizes struct {
+	r       io.Reader
+	largest int
+}
+
+func (r *readSizes) Read(p []byte) (int, error) {
+	r.largest = max(r.largest, len(p))
+
+	return r.r.Read(p)
+}
+
+func TestReadPDUBody(t *testing.T) {
+	header := func(length uint32) []byte {
+		return appendHeader(nil, Header{Length: length, ID: CmdSubmitSM, Sequence: 1})
+	}
+
+	t.Run("a large body is read as it arrives", func(t *testing.T) {
+		r := &readSizes{r: io.MultiReader(bytes.NewReader(header(MaxLength)), strings.NewReader("abc"))}
+
+		if _, _, err := ReadPDU(r); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("ReadPDU = %v", err)
+		}
+
+		if r.largest > eagerBody {
+			t.Fatalf("read into %d octets before the body arrived", r.largest)
+		}
+	})
+
+	for _, n := range []int{0, 10, eagerBody, eagerBody + 1, MaxLength - HeaderLength} {
+		body := bytes.Repeat([]byte{0x5a}, n)
+		in := append(header(uint32(HeaderLength+n)), body...)
+
+		h, got, err := ReadPDU(bytes.NewReader(in))
+		if err != nil || h.Length != uint32(HeaderLength+n) || !bytes.Equal(got, body) {
+			t.Fatalf("body of %d octets: %v, %d octets", n, err, len(got))
+		}
+
+		if _, _, err := ReadPDU(bytes.NewReader(in[:len(in)-1])); n > 0 && !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("body of %d octets, one short: %v", n, err)
+		}
+	}
+}

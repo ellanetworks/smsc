@@ -167,6 +167,10 @@ func (n *Node) restoreLocal(ctx context.Context, r io.Reader) error {
 		return err
 	}
 
+	if err := db.CheckBackupSchema(ctx, path, manifest.Schema); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidBackup, err)
+	}
+
 	n.keyManager.changeMu.Lock()
 	defer n.keyManager.changeMu.Unlock()
 

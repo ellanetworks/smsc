@@ -341,6 +341,7 @@ func TestCreateMessageRejectsInvalidInput(t *testing.T) {
 		"name to":             {`{"from": "+15550001111", "to": "EllaSMSC", "text": "hi"}`, "to must be an E.164 number such as +15551230002"},
 		"missing text":        {`{"from": "+15550001111", "to": "+15551230002"}`, "text or binary is required"},
 		"text over 255 SMSs":  {`{"from": "+15550001111", "to": "+15551230002", "text": "` + strings.Repeat("a", 255*153+1) + `"}`, "text is too long"},
+		"body over 1 MiB":     {`{"from": "+15550001111", "to": "+15551230002", "text": "` + strings.Repeat("a", 1<<20) + `"}`, "Invalid request data"},
 	}
 
 	for name, tc := range tests {
@@ -353,6 +354,16 @@ func TestCreateMessageRejectsInvalidInput(t *testing.T) {
 
 	if _, total, _ := a.store.ListMessages(context.Background(), db.MessageFilter{}, 1, 10); total != 0 || a.notified.Load() != 0 {
 		t.Fatalf("stored %d messages after rejected requests", total)
+	}
+}
+
+func TestCreateMessageAcceptsLongestEscapedText(t *testing.T) {
+	a := newTestAPI(t, fakeDiameter{})
+
+	body := `{"from": "+15550001111", "to": "+15551230002", "text": "` + strings.Repeat(`\u0061`, 255*153) + `"}`
+
+	if code, _, errMsg := a.do(t, http.MethodPost, "/api/v1/messages", body); code != http.StatusCreated {
+		t.Fatalf("code = %d, error = %q", code, errMsg)
 	}
 }
 

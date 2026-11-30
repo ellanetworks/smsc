@@ -95,7 +95,7 @@ func clusterError(w http.ResponseWriter, r *http.Request, cfg Config, message st
 	case errors.Is(err, db.ErrNotFound):
 		writeError(w, r, http.StatusNotFound, "Member not found", err, cfg.Logger)
 	case errors.Is(err, cluster.ErrJoinUnavailable):
-		writeError(w, r, http.StatusBadGateway, err.Error(), err, cfg.Logger)
+		writeError(w, r, http.StatusBadGateway, cluster.ErrJoinUnavailable.Error(), err, cfg.Logger)
 	case errors.Is(err, cluster.ErrNotDrained), errors.Is(err, cluster.ErrQuorum), errors.Is(err, cluster.ErrLastMember):
 		writeError(w, r, http.StatusConflict, err.Error(), err, cfg.Logger)
 	case errors.Is(err, cluster.ErrRemoved):

@@ -198,7 +198,27 @@ func (s *Service) Authenticate(ctx context.Context, req smpp.BindRequest) smpp.B
 
 	s.Metrics.bind(false)
 
+	if err == nil {
+		s.logBindRefusal(req, remote, reason)
+	}
+
 	return smpp.BindOutcome{Status: smpp.StatusBindFail, Reason: reason, Err: err}
+}
+
+func (s *Service) logBindRefusal(req smpp.BindRequest, remote netip.AddrPort, reason string) {
+	key := ratelimit.Key(remote.Addr()) + "/" + req.Bind.ID.String() + "/" + reason
+	if !s.bindLogs.Allow(key) {
+		return
+	}
+
+	var id uint64
+	if req.Session != nil {
+		id = req.Session.ID()
+	}
+
+	s.Logger.Info("SMPP bind refused", slog.Uint64("session", id), slog.String("remote", remote.String()),
+		slog.String("system_id", req.Bind.SystemID), slog.String("bind", req.Bind.ID.String()),
+		slog.String("status", smpp.StatusBindFail.String()), slog.String("reason", reason))
 }
 
 func (s *Service) sessionID(req smpp.BindRequest) uint64 {

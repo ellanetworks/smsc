@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"slices"
 	"sync"
 	"time"
@@ -44,7 +45,15 @@ type ServerConfig struct {
 	OnDecodeError     func(s *Session, h Header, err error)
 	OnRefused         func(s *Session, h Header, status CommandStatus)
 	Logger            *slog.Logger
+
+	MaxPendingConns        int
+	MaxPendingConnsPerAddr int
 }
+
+const (
+	DefaultMaxPendingConns        = 512
+	DefaultMaxPendingConnsPerAddr = 16
+)
 
 type Server struct {
 	cfg    ServerConfig
@@ -60,6 +69,60 @@ type Server struct {
 	reserved  map[uint64]string
 	next      uint64
 	wg        sync.WaitGroup
+
+	pending     int
+	pendingFrom map[netip.Prefix]int
+}
+
+type admission struct {
+	s    *Server
+	from netip.Prefix
+	once sync.Once
+}
+
+func (a *admission) release() {
+	a.once.Do(func() {
+		a.s.mu.Lock()
+		defer a.s.mu.Unlock()
+
+		a.s.pending--
+
+		if a.s.pendingFrom[a.from]--; a.s.pendingFrom[a.from] <= 0 {
+			delete(a.s.pendingFrom, a.from)
+		}
+	})
+}
+
+func (s *Server) admit(c net.Conn) (*admission, bool) {
+	from := sourcePrefix(c.RemoteAddr())
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.pending >= s.cfg.MaxPendingConns || s.pendingFrom[from] >= s.cfg.MaxPendingConnsPerAddr {
+		return nil, false
+	}
+
+	s.pending++
+	s.pendingFrom[from]++
+
+	return &admission{s: s, from: from}, true
+}
+
+func sourcePrefix(addr net.Addr) netip.Prefix {
+	ta, ok := addr.(*net.TCPAddr)
+	if !ok {
+		return netip.Prefix{}
+	}
+
+	ip := ta.AddrPort().Addr().Unmap().WithZone("")
+	if ip.Is4() {
+		return netip.PrefixFrom(ip, 32)
+	}
+
+	p, _ := ip.Prefix(64)
+
+	return p
 }
 
 func NewServer(cfg ServerConfig) (*Server, error) {
@@ -80,11 +143,19 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		cfg.Session.Logger = cfg.Logger
 	}
 
+	if cfg.MaxPendingConns <= 0 {
+		cfg.MaxPendingConns = DefaultMaxPendingConns
+	}
+
+	if cfg.MaxPendingConnsPerAddr <= 0 {
+		cfg.MaxPendingConnsPerAddr = DefaultMaxPendingConnsPerAddr
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 
 	return &Server{
 		cfg: cfg, log: cfg.Logger, ctx: ctx, cancel: cancel, listeners: map[net.Listener]struct{}{}, sessions: map[uint64]*Session{},
-		accounts: map[string]map[uint64]*Session{}, reserved: map[uint64]string{},
+		accounts: map[string]map[uint64]*Session{}, reserved: map[uint64]string{}, pendingFrom: map[netip.Prefix]int{},
 	}, nil
 }
 
@@ -131,41 +202,57 @@ func (s *Server) Serve(l net.Listener) error {
 				return ErrServerClosed
 			}
 
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				time.Sleep(backoff)
-				backoff = min(2*backoff, time.Second)
-
-				continue
+			if errors.Is(err, net.ErrClosed) {
+				return err
 			}
 
-			return err
+			s.log.Warn("SMPP accept failed", slog.Any("error", err), slog.Duration("retry_in", backoff))
+
+			time.Sleep(backoff)
+			backoff = min(2*backoff, time.Second)
+
+			continue
 		}
 
 		backoff = 5 * time.Millisecond
+
+		a, ok := s.admit(c)
+		if !ok {
+			s.log.Debug("SMPP connection refused: too many connections not bound",
+				slog.String("remote", c.RemoteAddr().String()))
+
+			_ = c.Close()
+
+			continue
+		}
 
 		s.wg.Add(1)
 
 		go func() {
 			defer s.wg.Done()
+			defer a.release()
 
-			s.serveConn(c)
+			s.serveConn(c, a)
 		}()
 	}
 }
 
-func (s *Server) serveConn(c net.Conn) {
+func (s *Server) serveConn(c net.Conn, a *admission) {
 	isTLS := false
+	sessionCfg := s.cfg.Session
 
 	if s.cfg.TLS != nil {
 		tc := tls.Server(c, s.cfg.TLS)
-		timeout := s.cfg.Session.withDefaults().SessionInitTimeout
+		initTimeout := sessionCfg.withDefaults().SessionInitTimeout
 
+		timeout := initTimeout
 		if timeout == 0 {
 			timeout = DefaultSessionInitTimeout
 		}
 
-		ctx, cancel := context.WithTimeout(s.ctx, timeout)
+		deadline := time.Now().Add(timeout)
+
+		ctx, cancel := context.WithDeadline(s.ctx, deadline)
 		err := tc.HandshakeContext(ctx)
 
 		cancel()
@@ -184,13 +271,29 @@ func (s *Server) serveConn(c net.Conn) {
 			return
 		}
 
+		if initTimeout > 0 {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				_ = c.Close()
+
+				return
+			}
+
+			sessionCfg.SessionInitTimeout = remaining
+		}
+
 		c, isTLS = tc, true
 	}
 
-	sess := newSession(c, roleSMSC, s.cfg.Session, s.cfg.Handler, hooks{
+	sess := newSession(c, roleSMSC, sessionCfg, s.cfg.Handler, hooks{
 		systemID: s.cfg.SystemID,
 		bind: func(ctx context.Context, sess *Session, b *Bind) bindDecision {
-			return s.bind(ctx, sess, b, isTLS)
+			d := s.bind(ctx, sess, b, isTLS)
+			if d.status == StatusOK {
+				a.release()
+			}
+
+			return d
 		},
 		bound:       s.cfg.OnBound,
 		closed:      s.closed,

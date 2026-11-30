@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,6 +88,16 @@ func TestJoinClusterErrorCodes(t *testing.T) {
 				t.Fatalf("join = %d %s, want %d", rec.Code, rec.Body.String(), tt.want)
 			}
 		})
+	}
+}
+
+func TestJoinClusterHidesDialErrors(t *testing.T) {
+	err := fmt.Errorf("%w: dial tcp 10.0.0.7:7000: connect: connection refused", cluster.ErrJoinUnavailable)
+
+	rec := serve(clusterHandler(t, err), request(http.MethodPost, "/api/v1/cluster/join", `{"token": "x"}`, ""))
+	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "10.0.0.7") ||
+		strings.Contains(rec.Body.String(), "refused") {
+		t.Fatalf("join = %d %s", rec.Code, rec.Body.String())
 	}
 }
 

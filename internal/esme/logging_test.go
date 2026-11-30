@@ -208,3 +208,34 @@ func TestSessionReconciliationLogsAtInfo(t *testing.T) {
 		t.Errorf("reconciliation recoveries = %v", recs)
 	}
 }
+
+func TestBindRefusalLogIsRateLimited(t *testing.T) {
+	env := newTestEnv(t, nil)
+
+	var logs logtest.Recorder
+
+	env.service.Logger = logging.New(&logs, slog.LevelInfo)
+
+	for range 50 {
+		env.service.Authenticate(context.Background(), bindRequest(smpp.CmdBindTransceiver, "ota", "wrong", "127.0.0.1:4000"))
+	}
+
+	env.service.Authenticate(context.Background(), bindRequest(smpp.CmdBindTransceiver, "ota", "wrong", "127.0.0.2:4000"))
+
+	want := []struct{ remote, reason string }{
+		{"127.0.0.1:4000", "wrong password"},
+		{"127.0.0.1:4000", "too many binds from the client"},
+		{"127.0.0.2:4000", "wrong password"},
+	}
+
+	records := logs.Messages(t, "SMPP bind refused")
+	if len(records) != len(want) {
+		t.Fatalf("bind refusal logs = %v, want one for each address and reason", records)
+	}
+
+	for i, rec := range records {
+		if rec["remote"] != want[i].remote || rec["reason"] != want[i].reason {
+			t.Errorf("bind refusal log %d = %v, want %+v", i, rec, want[i])
+		}
+	}
+}

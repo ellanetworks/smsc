@@ -120,7 +120,7 @@ func smscHooks() hooks {
 func TestBindRefusalLogAndInvalidSequenceHook(t *testing.T) {
 	var logs bytes.Buffer
 
-	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	refused := make(chan CommandStatus, 1)
 	_, p := pipe(t, roleSMSC, SessionConfig{Logger: logger}, submitOK, hooks{
 		systemID: "smsc",

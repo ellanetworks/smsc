@@ -104,6 +104,7 @@ func TestUpdateSettingsRejectsInvalidInput(t *testing.T) {
 		"validity over 10 years":  {"/api/v1/delivery", validDelivery, `172800`, `315360001`, "default_validity_seconds must be between 1 and 315360000"},
 		"zero retry interval":     {"/api/v1/delivery", validDelivery, `[30, 600]`, `[30, 0]`, "retry_intervals_seconds must be between 1 and 9223372036"},
 		"negative retry interval": {"/api/v1/delivery", validDelivery, `[30, 600]`, `[-30]`, "retry_intervals_seconds must be between 1 and 9223372036"},
+		"body over 64 KiB":        {"/api/v1/delivery", validDelivery, `[30, 600]`, `[30` + strings.Repeat(", 600", 20000) + `]`, "Invalid request data"},
 	}
 
 	for name, tc := range tests {

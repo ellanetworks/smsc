@@ -96,7 +96,7 @@ func (h *Handler) moForwardShortMessage(ctx context.Context, req *diameter.Messa
 
 	if db.ServedByHSS(submit.Destination.TypeOfNumber) {
 		if recipient, err = current.Operator.Numbering.International(submit.Destination.TypeOfNumber,
-			submit.Destination.Digits); err != nil {
+			submit.Destination.Digits); err != nil || !tgpp.ValidE164(recipient) {
 			return h.submitRejected(ctx, req, tpdu.FailureInvalidSMEAddress, receivedAt)
 		}
 	}
