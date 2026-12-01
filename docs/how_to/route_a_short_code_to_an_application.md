@@ -60,4 +60,4 @@ The application receives a `deliver_sm`:
 
 - See [Routed messages](../reference/smpp.md#routed-messages) for the retries, expiry and at-least-once semantics.
 - See the [ESMEs API](../reference/api/esmes.md) for managing routes.
-- See [Architecture](../explanation/architecture.md#messages-to-applications) for how routes interact with HSS delivery.
+- See [Architecture](../explanation/architecture.md#messages-to-and-from-applications) for how routes interact with HSS delivery.
