@@ -367,42 +367,17 @@ export default function Messages() {
             {auth.can("retention:read") && (
               <>
                 <Typography variant="body2" color="textSecondary">
-                  <Tooltip
-                    title="How long finished messages are kept before they are deleted."
-                    arrow
-                  >
-                    <span>Retention</span>
-                  </Tooltip>
-                  :{" "}
-                  <strong>
-                    {retention.data
-                      ? `${retention.data.days} ${retention.data.days === 1 ? "day" : "days"}`
-                      : "…"}
-                  </strong>
-                  {retention.data?.emergency_records_days !== undefined && (
-                    <>
-                      {" · "}
-                      <Tooltip
-                        title="How long records of emergency texts are kept."
-                        arrow
-                      >
-                        <span>Emergency records</span>
-                      </Tooltip>
-                      :{" "}
-                      <strong>
-                        {`${retention.data.emergency_records_days} ${retention.data.emergency_records_days === 1 ? "day" : "days"}`}
-                      </strong>
-                    </>
-                  )}
+                  Retention: <strong>{retention.data?.days ?? "…"}</strong> days
                 </Typography>
                 {auth.can("retention:update") && (
                   <IconButton
-                    aria-label="Edit retention"
+                    aria-label="edit message retention"
                     size="small"
+                    color="primary"
                     onClick={() => setEditingRetention(true)}
                     disabled={!retention.data}
                   >
-                    <EditIcon fontSize="small" color="primary" />
+                    <EditIcon fontSize="small" />
                   </IconButton>
                 )}
               </>

@@ -2,13 +2,13 @@ import { useState, type ReactNode } from "react";
 import {
   Box,
   FormControlLabel,
-  MenuItem,
   Switch,
   TextField,
   Typography,
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import EditDialog from "@/components/EditDialog";
+import OrderedPicker from "@/components/OrderedPicker";
 import { useSnackbar } from "@/contexts/SnackbarContext";
 import {
   createEmergencyService,
@@ -199,45 +199,26 @@ export default function EmergencyServiceDialog({
       </Section>
       <Section
         title="ESMEs"
-        description="The ESMEs that receive the texts, tried in the order picked."
+        description="The ESMEs that receive the texts, tried from the top."
       >
-        <TextField
-          select
+        <OrderedPicker
+          id="emergency-service-esmes"
           label="ESMEs"
-          value={selected}
-          onChange={(e) => {
-            const value = e.target.value as unknown as string[] | string;
-            setSelected(typeof value === "string" ? value.split(",") : value);
-          }}
-          error={selected.length > MAX_ESMES}
-          helperText={
-            selected.length > MAX_ESMES
-              ? `At most ${MAX_ESMES} ESMEs.`
-              : "Without one, no text is delivered."
-          }
-          slotProps={{
-            select: {
-              multiple: true,
-              renderValue: (value) => (value as string[]).join(", "),
-            },
-          }}
-        >
-          {(allESMEs.data ?? []).map((e) => (
-            <MenuItem key={e.system_id} value={e.system_id}>
-              {selected.includes(e.system_id)
-                ? `${selected.indexOf(e.system_id) + 1}. ${e.system_id}`
-                : e.system_id}
-            </MenuItem>
-          ))}
-        </TextField>
+          itemLabel="ESME"
+          hideLabel
+          items={(allESMEs.data ?? []).map((e) => ({
+            id: e.system_id,
+            name: e.system_id,
+          }))}
+          selected={selected}
+          onChange={setSelected}
+          max={MAX_ESMES}
+          helperText="Without one, no text is delivered."
+        />
       </Section>
       <Section
         title="Bounce-Back"
-        description={
-          aml
-            ? "AML messages are never bounced back: the caller never sees them."
-            : "The reply the sender gets, from the number they texted, when no ESME takes the text."
-        }
+        description="The reply the sender gets when no ESME takes the text."
       >
         <TextField
           label="Bounce-back text"
@@ -247,7 +228,7 @@ export default function EmergencyServiceDialog({
           error={bouncing && textProblem !== undefined && text !== ""}
           helperText={
             !bouncing
-              ? " "
+              ? "AML messages are never bounced back."
               : (textProblem ??
                 (missingNumber
                   ? "The text names none of the service's numbers."

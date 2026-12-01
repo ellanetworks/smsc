@@ -74,6 +74,10 @@ const serve = (
         : json(200, {
             result: { items: [record(3), record(2)], next_before: 2 },
           }),
+    "/api/v1/messages/retention": (_url, init) =>
+      init?.method === "PUT"
+        ? json(200, { result: JSON.parse(String(init.body)) })
+        : json(200, { result: { days: 30, emergency_records_days: 730 } }),
     "/api/v1/esmes": () =>
       json(200, {
         result: {
@@ -213,6 +217,16 @@ describe("Emergency services", () => {
     });
     fireEvent.click(within(dialog).getByLabelText(/^AML/));
     expect(within(dialog).getByLabelText(/^Bounce-back text/)).toBeDisabled();
+    fireEvent.click(
+      await within(dialog).findByRole("button", { name: "Add ESME" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "tcc" }));
+    expect(
+      within(within(dialog).getByRole("list", { name: "ESMEs" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["1. tcc"]);
+    expect(within(dialog).getByText("All added")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
 
     await waitFor(() =>
@@ -225,7 +239,7 @@ describe("Emergency services", () => {
             name: "aml",
             aml: true,
             numbers: ["999", "112"],
-            esmes: [],
+            esmes: ["tcc"],
             bounce_back: null,
           },
         },
@@ -365,5 +379,34 @@ describe("Emergency records", () => {
       target: { value: "0123" },
     });
     expect(screen.getByText("An E.164 number.")).toBeInTheDocument();
+  });
+
+  it("shows and updates the records retention", async () => {
+    const calls = serve();
+
+    await openRecords();
+
+    const line = screen.getByTestId("records-retention");
+    await waitFor(() => expect(line).toHaveTextContent("Retention: 730 days"));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "edit emergency record retention" }),
+    );
+    const days = screen.getByRole("spinbutton", { name: "Days" });
+    fireEvent.change(days, { target: { value: "0" } });
+    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+
+    fireEvent.change(days, { target: { value: "365" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+
+    await waitFor(() => expect(line).toHaveTextContent("Retention: 365 days"));
+    expect(writes(calls)).toEqual([
+      {
+        method: "PUT",
+        path: "/api/v1/messages/retention",
+        search: "",
+        body: { days: 30, emergency_records_days: 365 },
+      },
+    ]);
   });
 });

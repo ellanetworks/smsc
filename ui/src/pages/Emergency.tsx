@@ -28,6 +28,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import EditRecordsRetentionDialog from "@/components/EditRecordsRetentionDialog";
 import EmergencyServiceDialog from "@/components/EmergencyServiceDialog";
 import PageHeader from "@/components/PageHeader";
 import QueryAlert from "@/components/QueryAlert";
@@ -53,6 +54,7 @@ import {
   resumeEmergencyService,
   suspendEmergencyService,
 } from "@/queries/emergency";
+import { getRetention } from "@/queries/retention";
 import { formatTimestamp } from "@/utils/dates";
 import { isE164 } from "@/utils/e164";
 import { capitalized } from "@/utils/labels";
@@ -482,6 +484,13 @@ const textColumns: GridColDef<EmergencyText>[] = [
 ];
 
 function Records() {
+  const auth = useAuth();
+  const [editingRetention, setEditingRetention] = useState(false);
+  const retention = useQuery({
+    queryKey: ["retention"],
+    queryFn: getRetention,
+    enabled: auth.can("retention:read"),
+  });
   const [service, setService] = useState("");
   const [outcome, setOutcome] = useState("");
   const [from, setFrom] = useState("");
@@ -516,6 +525,12 @@ function Records() {
 
   return (
     <>
+      {editingRetention && retention.data && (
+        <EditRecordsRetentionDialog
+          retention={retention.data}
+          onClose={() => setEditingRetention(false)}
+        />
+      )}
       <Stack
         direction={{ xs: "column", sm: "row" }}
         spacing={2}
@@ -566,6 +581,34 @@ function Records() {
           helperText={fromValid ? undefined : "An E.164 number."}
           placeholder="+15551230001"
         />
+        {auth.can("retention:read") && (
+          <Box
+            data-testid="records-retention"
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 1,
+              ml: { sm: "auto" },
+            }}
+          >
+            <Typography variant="body2" color="textSecondary">
+              Retention:{" "}
+              <strong>{retention.data?.emergency_records_days ?? "…"}</strong>{" "}
+              days
+            </Typography>
+            {auth.can("retention:update") && (
+              <IconButton
+                aria-label="edit emergency record retention"
+                size="small"
+                color="primary"
+                onClick={() => setEditingRetention(true)}
+                disabled={!retention.data}
+              >
+                <EditIcon fontSize="small" />
+              </IconButton>
+            )}
+          </Box>
+        )}
       </Stack>
       <QueryAlert query={texts} subject="emergency text records" />
       <DataGrid<EmergencyText>

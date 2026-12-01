@@ -541,60 +541,25 @@ describe("Messages retention", () => {
     const line = screen.getByTestId("delivery-settings");
     await waitFor(() => expect(line).toHaveTextContent("Retention: 30 days"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit retention" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "edit message retention" }),
+    );
     const days = screen.getByRole("spinbutton", { name: "Days" });
     fireEvent.change(days, { target: { value: "0" } });
+    expect(screen.getByText("Minimum retention is 1 day")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+
+    fireEvent.change(days, { target: { value: "3651" } });
     expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
 
     fireEvent.change(days, { target: { value: "1" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Reducing retention from 30 to 1 days will permanently delete finished messages older than 1 day.",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
 
-    await waitFor(() => expect(line).toHaveTextContent("Retention: 1 day"));
+    await waitFor(() => expect(line).toHaveTextContent("Retention: 1 days"));
     expect(bodies).toEqual([{ days: 1 }]);
-  });
-
-  it("shows and updates the emergency records retention", async () => {
-    const bodies: unknown[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        stubApi({
-          "/api/v1/messages": () => json(200, { result: page([]) }),
-          "/api/v1/messages/retention": (_url, init) => {
-            if (init?.method !== "PUT") {
-              return json(200, {
-                result: { days: 30, emergency_records_days: 730 },
-              });
-            }
-            const body = JSON.parse(String(init.body));
-            bodies.push(body);
-            return json(200, { result: body });
-          },
-        }),
-      ),
-    );
-
-    renderMessages();
-
-    const line = screen.getByTestId("delivery-settings");
-    await waitFor(() =>
-      expect(line).toHaveTextContent("Emergency records: 730 days"),
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Edit retention" }));
-    const records = screen.getByRole("spinbutton", {
-      name: "Emergency text records (days)",
-    });
-    fireEvent.change(records, { target: { value: "0" } });
-    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
-
-    fireEvent.change(records, { target: { value: "365" } });
-    fireEvent.click(screen.getByRole("button", { name: "Update" }));
-
-    await waitFor(() =>
-      expect(line).toHaveTextContent("Emergency records: 365 days"),
-    );
-    expect(bodies).toEqual([{ days: 30, emergency_records_days: 365 }]);
   });
 });
 
