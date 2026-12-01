@@ -35,7 +35,7 @@ func dueMODeliveries(a *applyCtx, esmeID int64, now time.Time, limit int, which 
 		}
 	}
 
-	rows, err := a.tx.QueryContext(a.ctx, `SELECT d.id, d.esme_id, d.attempts, `+emergency+`, `+messageColumns("m.")+`
+	rows, err := a.tx.QueryContext(a.ctx, `SELECT d.id, d.esme_id, d.attempts, d.expires_at, `+emergency+`, `+messageColumns("m.")+`
 		FROM esme_deliveries d
 		JOIN messages m ON m.id = d.message_id
 		WHERE d.esme_id = ? AND d.result IS NULL AND d.next_attempt_at <= ? AND d.expires_at > ?`+filter+`
@@ -65,16 +65,23 @@ func dueMODeliveries(a *applyCtx, esmeID int64, now time.Time, limit int, which 
 }
 
 func scanMODelivery(rows *sql.Rows) (Notification, error) {
-	var n Notification
+	var (
+		n         Notification
+		expiresAt int64
+	)
 
 	scan := scanInto(&n.Message)
 
-	if err := rows.Scan(append([]any{&n.ID, &n.ESMEID, &n.Attempts, &n.EmergencyServiceID, &n.ESMEPosition},
-		scan.targets()...)...); err != nil {
+	if err := rows.Scan(append([]any{
+		&n.ID, &n.ESMEID, &n.Attempts, &expiresAt, &n.EmergencyServiceID,
+		&n.ESMEPosition,
+	}, scan.targets()...)...); err != nil {
 		return Notification{}, err
 	}
 
 	scan.finish()
+
+	n.ExpiresAt = time.Unix(0, expiresAt).UTC()
 
 	n.Type = NotificationMO
 

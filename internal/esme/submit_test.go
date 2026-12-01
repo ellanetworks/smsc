@@ -442,6 +442,7 @@ func TestSubmitMapping(t *testing.T) {
 		{name: "malformed validity_period", sm: with(baseSubmit(0x04, "aa"), func(m *smpp.Message) { m.ValidityPeriod = "26102812" }), status: smpp.StatusInvExpiry},
 		{name: "validity_period nn 49", sm: with(baseSubmit(0x04, "aa"), func(m *smpp.Message) { m.ValidityPeriod = "261029120000049+" }), status: smpp.StatusInvExpiry},
 		{name: "past validity_period", sm: with(baseSubmit(0x04, "aa"), func(m *smpp.Message) { m.ValidityPeriod = "261027120000000+" }), status: smpp.StatusInvExpiry},
+		{name: "a reserved priority_flag", sm: with(baseSubmit(0x04, "aa"), func(m *smpp.Message) { m.PriorityFlag = 4 }), status: smpp.StatusInvPrtFlg},
 		{name: "replace_if_present_flag 1", sm: with(baseSubmit(0x04, "aa"), func(m *smpp.Message) { m.ReplaceIfPresentFlag = 1 }), status: smpp.StatusInvSubRep},
 		{
 			name: "reserved replace_if_present_flag is the default",
@@ -450,8 +451,8 @@ func TestSubmitMapping(t *testing.T) {
 		},
 		{name: "canned message", sm: with(baseSubmit(0x04, "aa"), func(m *smpp.Message) { m.SMDefaultMsgID = 1 }), status: smpp.StatusInvDftMsgID},
 		{
-			name: "reserved sm_default_msg_id 255 and priority_flag 4 are ignored",
-			sm:   with(baseSubmit(0x04, "aa"), func(m *smpp.Message) { m.SMDefaultMsgID, m.PriorityFlag = 255, 4 }),
+			name: "reserved sm_default_msg_id 255 and priority_flag 3 are ignored",
+			sm:   with(baseSubmit(0x04, "aa"), func(m *smpp.Message) { m.SMDefaultMsgID, m.PriorityFlag = 255, 3 }),
 			want: "0100" + destination + "0004 01 aa",
 		},
 	}

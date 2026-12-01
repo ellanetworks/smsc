@@ -42,8 +42,7 @@ func (f emergencyFixture) service(t *testing.T, esmes ...int64) int64 {
 		Name:       "text-to-911",
 		Numbers:    []string{"911"},
 		ESMEs:      esmes,
-		Deadline:   30 * time.Second,
-		BounceBack: BounceBack{Enabled: true, Text: bounceBackText, Sender: "911"},
+		BounceBack: bounceBackText,
 		CreatedAt:  f.now,
 	})
 	if err != nil {
@@ -387,7 +386,7 @@ func TestEmergencyWithoutBounceBackFails(t *testing.T) {
 	f := newEmergencyFixture(t)
 
 	if _, err := f.d.CreateEmergencyService(context.Background(), EmergencyService{
-		Name: "emergency-sms", Numbers: []string{"999", "112"}, Deadline: 30 * time.Second,
+		Name: "emergency-sms", Numbers: []string{"999", "112"},
 		CreatedAt: f.now,
 	}); err != nil {
 		t.Fatal(err)
@@ -479,14 +478,13 @@ func TestEmergencyServicesAreChecked(t *testing.T) {
 	routedID := createTestESME(t, f.d, routed)
 
 	for name, s := range map[string]EmergencyService{
-		"a routed number":  {Name: "a", Numbers: []string{"510"}, Deadline: 30 * time.Second},
-		"a taken number":   {Name: "b", Numbers: []string{"911"}, Deadline: 30 * time.Second},
-		"a short deadline": {Name: "c", Numbers: []string{"999"}, Deadline: time.Second},
-		"no number":        {Name: "d", Deadline: 30 * time.Second},
-		"a letter":         {Name: "e", Numbers: []string{"99a"}, Deadline: 30 * time.Second},
-		"a missing ESME":   {Name: "g", Numbers: []string{"999"}, ESMEs: []int64{999}, Deadline: 30 * time.Second},
-		"an ESME twice":    {Name: "h", Numbers: []string{"999"}, ESMEs: []int64{routedID, routedID}, Deadline: 30 * time.Second},
-		"the same name":    {Name: "text-to-911", Numbers: []string{"999"}, Deadline: 30 * time.Second},
+		"a routed number": {Name: "a", Numbers: []string{"510"}},
+		"a taken number":  {Name: "b", Numbers: []string{"911"}},
+		"no number":       {Name: "d"},
+		"a letter":        {Name: "e", Numbers: []string{"99a"}},
+		"a missing ESME":  {Name: "g", Numbers: []string{"999"}, ESMEs: []int64{999}},
+		"an ESME twice":   {Name: "h", Numbers: []string{"999"}, ESMEs: []int64{routedID, routedID}},
+		"the same name":   {Name: "text-to-911", Numbers: []string{"999"}},
 	} {
 		if _, err := f.d.CreateEmergencyService(ctx, s); err == nil {
 			t.Errorf("%s was accepted", name)
@@ -607,7 +605,7 @@ func (f emergencyFixture) amlService(t *testing.T, esmes ...int64) {
 	t.Helper()
 
 	if _, err := f.d.CreateEmergencyService(context.Background(), EmergencyService{
-		Name: "aml", AML: true, Numbers: []string{"999", "112"}, ESMEs: esmes, Deadline: 30 * time.Second,
+		Name: "aml", AML: true, Numbers: []string{"999", "112"}, ESMEs: esmes,
 		CreatedAt: f.now,
 	}); err != nil {
 		t.Fatalf("CreateEmergencyService: %v", err)
@@ -618,8 +616,8 @@ func (f emergencyFixture) smsService(t *testing.T, esmes ...int64) {
 	t.Helper()
 
 	if _, err := f.d.CreateEmergencyService(context.Background(), EmergencyService{
-		Name: "emergency-sms", Numbers: []string{"999", "112"}, ESMEs: esmes, Deadline: 30 * time.Second,
-		BounceBack: BounceBack{Enabled: true, Text: "Please call 999.", Sender: "999"}, CreatedAt: f.now,
+		Name: "emergency-sms", Numbers: []string{"999", "112"}, ESMEs: esmes,
+		BounceBack: "Please call 999.", CreatedAt: f.now,
 	}); err != nil {
 		t.Fatalf("CreateEmergencyService: %v", err)
 	}
@@ -709,14 +707,102 @@ func TestAMLAndTextServicesShareNumbersOnly(t *testing.T) {
 	f.amlService(t)
 
 	if _, err := f.d.CreateEmergencyService(context.Background(), EmergencyService{
-		Name: "second", Numbers: []string{"999"}, Deadline: 30 * time.Second,
+		Name: "second", Numbers: []string{"999"},
 	}); !errors.Is(err, ErrAlreadyExists) {
 		t.Fatalf("a second text service on 999 = %v, want %v", err, ErrAlreadyExists)
 	}
 
 	if _, err := f.d.CreateEmergencyService(context.Background(), EmergencyService{
-		Name: "second-aml", AML: true, Numbers: []string{"112"}, Deadline: 30 * time.Second,
+		Name: "second-aml", AML: true, Numbers: []string{"112"},
 	}); !errors.Is(err, ErrAlreadyExists) {
 		t.Fatalf("a second AML service on 112 = %v, want %v", err, ErrAlreadyExists)
+	}
+}
+
+func TestEmergencySweepReleasesTheClaimsOfALostNode(t *testing.T) {
+	f := newEmergencyFixture(t)
+	ctx := context.Background()
+
+	f.bind(t, f.tcc, 1)
+	f.service(t, f.tcc)
+
+	if err := f.d.OpenSMPPSession(ctx, SMPPSession{
+		NodeID: "node-b", SessionID: 2, ESMEID: f.tcc, BindType: "receiver", Remote: "192.0.2.8:1234", BoundAt: f.now,
+	}, 10); err != nil {
+		t.Fatal(err)
+	}
+
+	id := f.text(t, "911", 0)
+
+	if due := f.claim(t, f.tcc, f.now); len(due) != 1 || due[0].Message.ID != id {
+		t.Fatalf("claimed = %+v", due)
+	}
+
+	if results, err := f.d.SweepEmergencies(ctx, f.now.Add(time.Second)); err != nil || len(results) != 0 {
+		t.Fatalf("sweep while node-a holds the claim = %+v, %v", results, err)
+	}
+
+	if due, err := f.d.ClaimNotifications(ctx, "node-b", f.tcc, f.now.Add(time.Second), time.Minute, 10); err != nil ||
+		len(due) != 0 {
+		t.Fatalf("node-b claimed %+v, %v while node-a holds the claim", due, err)
+	}
+
+	if err := f.d.SyncSMPPSessions(ctx, "node-a", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if results, err := f.d.SweepEmergencies(ctx, f.now.Add(2*time.Second)); err != nil || len(results) != 0 {
+		t.Fatalf("sweep after node-a is lost = %+v, %v", results, err)
+	}
+
+	due, err := f.d.ClaimNotifications(ctx, "node-b", f.tcc, f.now.Add(2*time.Second), time.Minute, 10)
+	if err != nil || len(due) != 1 || due[0].Message.ID != id {
+		t.Fatalf("node-b claimed %+v, %v, want the text", due, err)
+	}
+}
+
+func TestIsEmergencyNumber(t *testing.T) {
+	f := newEmergencyFixture(t)
+	ctx := context.Background()
+
+	if _, err := f.d.CreateEmergencyService(ctx, EmergencyService{
+		Name: "aml", AML: true, Numbers: []string{"999"}, CreatedAt: f.now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.service(t)
+
+	for _, tc := range []struct {
+		number string
+		aml    bool
+		want   bool
+	}{
+		{"911", false, true},
+		{"911", true, true},
+		{"999", true, true},
+		{"999", false, false},
+		{"112", false, false},
+	} {
+		if got, err := f.d.IsEmergencyNumber(ctx, tc.number, tc.aml); err != nil || got != tc.want {
+			t.Errorf("IsEmergencyNumber(%q, %v) = %v, %v, want %v", tc.number, tc.aml, got, err, tc.want)
+		}
+	}
+}
+
+func TestBounceBackComesFromTheNumberDialled(t *testing.T) {
+	f := newEmergencyFixture(t)
+
+	if _, err := f.d.CreateEmergencyService(context.Background(), EmergencyService{
+		Name: "emergency-sms", Numbers: []string{"999", "112"}, BounceBack: "Please call 999 or 112.", CreatedAt: f.now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, number := range []string{"999", "112"} {
+		b := f.bounceBack(t, f.record(t, f.text(t, number, 0)))
+		if b.Originator != (Address{Digits: number, TypeOfNumber: tonUnknown, NumberingPlan: tpdu.NumberingPlanISDN}) {
+			t.Errorf("bounce-back of a text to %s comes from %+v", number, b.Originator)
+		}
 	}
 }

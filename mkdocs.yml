@@ -107,7 +107,6 @@ nav:
     - Observability: reference/observability.md
     - Connectivity: reference/connectivity.md
     - SMPP: reference/smpp.md
-    - Emergency Texts: reference/emergency_texts.md
     - Performance: reference/performance.md
     - System Requirements: reference/system_reqs.md
     - 3GPP Compliance: reference/3gpp_compliance.md

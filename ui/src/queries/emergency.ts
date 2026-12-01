@@ -1,22 +1,15 @@
-import { apiDownload, apiFetch, withQuery } from "@/queries/utils";
+import { apiFetch, withQuery } from "@/queries/utils";
 
 export type EmergencyOutcome = "pending" | "delivered" | "bounced" | "failed";
 
 export type EmergencyReason = "no_esme" | "suspended" | "refused" | "timeout";
-
-export interface EmergencyBounceBack {
-  enabled: boolean;
-  text: string;
-  sender: string;
-}
 
 export interface EmergencyServiceParams {
   name: string;
   aml: boolean;
   numbers: string[];
   esmes: string[];
-  deadline_seconds: number;
-  bounce_back: EmergencyBounceBack;
+  bounce_back: string | null;
 }
 
 export interface EmergencyESME {
@@ -35,10 +28,8 @@ export interface EmergencyService {
   aml: boolean;
   numbers: string[];
   esmes: EmergencyESME[];
-  deadline_seconds: number;
-  bounce_back: EmergencyBounceBack;
+  bounce_back: string | null;
   suspension: EmergencySuspension | null;
-  available: boolean;
   created_at: string;
 }
 
@@ -87,9 +78,6 @@ export const reasonLabels: Record<EmergencyReason, string> = {
   timeout: "Timeout",
 };
 
-export const MIN_DEADLINE_SECONDS = 5;
-export const MAX_DEADLINE_SECONDS = 300;
-export const DEFAULT_DEADLINE_SECONDS = 30;
 export const MAX_NUMBERS = 8;
 export const MAX_ESMES = 8;
 
@@ -137,10 +125,3 @@ export const listEmergencyTexts = (
   apiFetch<EmergencyTextsPage>(
     withQuery("/api/v1/emergency/texts", { ...filter, before }),
   );
-
-export const emergencyExportPath = (filter: EmergencyTextFilter): string =>
-  withQuery("/api/v1/emergency/texts/export", { ...filter });
-
-export const exportEmergencyTexts = (
-  filter: EmergencyTextFilter,
-): Promise<Blob> => apiDownload(emergencyExportPath(filter));

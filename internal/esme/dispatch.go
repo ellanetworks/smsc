@@ -24,7 +24,10 @@ const (
 // SMPP 3.4 section 5.2.14
 const emergencyPriority = 3
 
-const emergencyRetries = 3
+const (
+	emergencyRetries         = 3
+	emergencyResponseTimeout = 5 * time.Second
+)
 
 func (s *Service) NotificationsQueued() {
 	s.init()
@@ -207,7 +210,7 @@ func (s *Service) release(sess *Session) {
 }
 
 // SMPP 3.4 section 4.6.2
-// SMPP 3.4 section 7.1
+// SMPP 3.4 section 7.2
 func (s *Service) send(ctx context.Context, sess *Session, n db.Notification) {
 	log := s.Logger.With(slog.String("system_id", sess.ESME.SystemID), slog.Int64("message_id", n.Message.ID),
 		slog.String("type", string(n.Type)))
@@ -245,8 +248,23 @@ func (s *Service) send(ctx context.Context, sess *Session, n db.Notification) {
 	s.mu.Unlock()
 
 	ctx, span := s.startSpan(ctx, trace.SpanKindClient, smpp.CmdDeliverSM, sess, tracing.Links(n.Message.TraceParent)...)
+	deliverCtx := ctx
+
+	if n.EmergencyServiceID != 0 {
+		wait := min(emergencyResponseTimeout, n.ExpiresAt.Sub(s.Now()))
+		if wait <= 0 {
+			span.End()
+			return
+		}
+
+		var cancel context.CancelFunc
+
+		deliverCtx, cancel = context.WithTimeout(ctx, wait)
+		defer cancel()
+	}
+
 	started := s.Now()
-	status, err := conn.Deliver(ctx, d)
+	status, err := conn.Deliver(deliverCtx, d)
 	elapsed := s.Now().Sub(started)
 	result := deliverOutcome(status, err)
 	s.Metrics.deliverAttempt(n.Type, result, elapsed)
@@ -262,7 +280,16 @@ func (s *Service) send(ctx context.Context, sess *Session, n db.Notification) {
 		s.mu.Unlock()
 
 		s.giveBack(ctx, n)
-	case deliverTimeout, deliverCanceled, deliverNack, deliverError:
+	case deliverTimeout:
+		log.DebugContext(ctx, "deliver_sm unanswered", slog.Any("error", err))
+
+		if n.EmergencyServiceID != 0 {
+			s.failover(ctx, log, n)
+			return
+		}
+
+		s.retry(ctx, log, n)
+	case deliverCanceled, deliverNack, deliverError:
 		log.DebugContext(ctx, "deliver_sm failed", slog.Any("error", err))
 		s.retry(ctx, log, n)
 	case deliverAcknowledged:
@@ -340,7 +367,7 @@ func (s *Service) close(ctx context.Context, log *slog.Logger, n db.Notification
 	s.Metrics.notified(n.Type, result, 1)
 }
 
-// SMPP 3.4 section 5.1.3
+// SMPP 5.0 section 4.7.6
 func temporaryRefusal(status smpp.CommandStatus) bool {
 	return status == smpp.StatusThrottled || status == smpp.StatusXTAppn || status == smpp.StatusSysErr
 }

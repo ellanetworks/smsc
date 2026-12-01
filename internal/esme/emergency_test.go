@@ -30,8 +30,8 @@ func emergencyEnv(t *testing.T) (*testEnv, db.ESME) {
 
 	if _, err := env.store.CreateEmergencyService(ctx, db.EmergencyService{
 		Name: "text-to-911", Numbers: []string{"911"},
-		ESMEs: []int64{env.esme.ID, second.ID}, Deadline: 30 * time.Second,
-		BounceBack: db.BounceBack{Enabled: true, Text: "Call 911.", Sender: "911"}, CreatedAt: testNow,
+		ESMEs:      []int64{env.esme.ID, second.ID},
+		BounceBack: "Call 911.", CreatedAt: testNow,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +144,31 @@ func TestEmergencyTextRetriesThenFailsOver(t *testing.T) {
 
 	r := emergencyRecord(t, env, id)
 	if r.Outcome != db.EmergencyBounced || r.Reason != db.ReasonRefused || r.BounceBackMessageID == 0 {
+		t.Fatalf("record = %+v", r)
+	}
+}
+
+func TestUnansweredEmergencyTextFailsOverAtOnce(t *testing.T) {
+	env, second := emergencyEnv(t)
+	env.run(t)
+
+	first := env.bindAnswering(1, Transceiver, env.esme, func(*smpp.DeliverSM) (smpp.CommandStatus, error) {
+		return 0, context.DeadlineExceeded
+	})
+	next := env.bind(2, Receiver, second)
+
+	id := emergencyText(t, env)
+
+	first.next(t)
+
+	ctx := <-first.ctxs
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > emergencyResponseTimeout {
+		t.Fatalf("deliver_sm deadline = %v, %v, want within %v", deadline, ok, emergencyResponseTimeout)
+	}
+
+	next.next(t)
+
+	if r := emergencyRecord(t, env, id); r.Outcome != db.EmergencyDelivered || r.ESME != "tcc2" || r.Failovers != 1 {
 		t.Fatalf("record = %+v", r)
 	}
 }

@@ -3,7 +3,6 @@ package emergency
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ellanetworks/smsc/internal/db"
 )
@@ -13,8 +12,7 @@ func valid() db.EmergencyService {
 		Name:       "text-to-911",
 		Numbers:    []string{"911"},
 		ESMEs:      []int64{1, 2},
-		Deadline:   30 * time.Second,
-		BounceBack: db.BounceBack{Enabled: true, Text: "Call 911.", Sender: "911"},
+		BounceBack: "Call 911.",
 	}
 }
 
@@ -32,13 +30,9 @@ func TestValidate(t *testing.T) {
 		"a repeated number":      func(s *db.EmergencyService) { s.Numbers = []string{"911", "911"} },
 		"too many numbers":       func(s *db.EmergencyService) { s.Numbers = strings.Split("1 2 3 4 5 6 7 8 9", " ") },
 		"a repeated ESME":        func(s *db.EmergencyService) { s.ESMEs = []int64{1, 1} },
-		"a short deadline":       func(s *db.EmergencyService) { s.Deadline = 4 * time.Second },
-		"a long deadline":        func(s *db.EmergencyService) { s.Deadline = 301 * time.Second },
-		"a fractional deadline":  func(s *db.EmergencyService) { s.Deadline = 5500 * time.Millisecond },
-		"an empty text":          func(s *db.EmergencyService) { s.BounceBack.Text = "" },
-		"a two-part text":        func(s *db.EmergencyService) { s.BounceBack.Text = strings.Repeat("a", 161) },
-		"a two-part UCS-2 text":  func(s *db.EmergencyService) { s.BounceBack.Text = strings.Repeat("é€ж", 24) },
-		"a bad sender":           func(s *db.EmergencyService) { s.BounceBack.Sender = "+911" },
+		"no bounce-back":         func(s *db.EmergencyService) { s.BounceBack = "" },
+		"a two-part text":        func(s *db.EmergencyService) { s.BounceBack = strings.Repeat("a", 161) },
+		"a two-part UCS-2 text":  func(s *db.EmergencyService) { s.BounceBack = strings.Repeat("é€ж", 24) },
 		"AML with a bounce-back": func(s *db.EmergencyService) { s.AML = true },
 	} {
 		s := valid()
@@ -50,9 +44,9 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-func TestDisabledBounceBackNeedsNoText(t *testing.T) {
+func TestAMLServiceHasNoBounceBack(t *testing.T) {
 	s := valid()
-	s.BounceBack = db.BounceBack{}
+	s.AML, s.BounceBack = true, ""
 
 	if err := Validate(s); err != nil {
 		t.Fatal(err)

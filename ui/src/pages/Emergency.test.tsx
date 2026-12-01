@@ -12,14 +12,8 @@ const textTo911 = {
     { system_id: "tcc", bound: true },
     { system_id: "tcc2", bound: false },
   ],
-  deadline_seconds: 30,
-  bounce_back: {
-    enabled: true,
-    text: "Text to 911 is not available. Please make a voice call to 911.",
-    sender: "911",
-  },
+  bounce_back: "Text to 911 is not available. Please make a voice call to 911.",
   suspension: null,
-  available: true,
   created_at: "2026-11-30T12:00:00.000Z",
 };
 
@@ -33,7 +27,6 @@ const emergencySMS = {
     by: "admin@example.com",
     reason: "PSAP maintenance",
   },
-  available: false,
 };
 
 const record = (id: number) => ({
@@ -81,8 +74,6 @@ const serve = (
         : json(200, {
             result: { items: [record(3), record(2)], next_before: 2 },
           }),
-    "/api/v1/emergency/texts/export": () =>
-      new Response("id,message_id\n1,101\n", { status: 200 }),
     "/api/v1/esmes": () =>
       json(200, {
         result: {
@@ -136,7 +127,7 @@ afterEach(() => {
 });
 
 describe("Emergency services", () => {
-  it("lists the services with their ESMEs and status", async () => {
+  it("lists the services with their ESMEs", async () => {
     serve();
 
     renderWithClient(<Emergency />);
@@ -148,14 +139,9 @@ describe("Emergency services", () => {
       "text-to-911",
       "911",
       "tcctcc2",
-      "30 s",
       "Text to 911 is not available. Please make a voice call to 911.",
-      "Available",
       "",
     ]);
-    expect(rowCells("Emergency services", "emergency-sms")[5]).toBe(
-      "Suspended",
-    );
     expect(
       screen.getByRole("button", { name: "Resume emergency-sms" }),
     ).toBeInTheDocument();
@@ -179,7 +165,6 @@ describe("Emergency services", () => {
 
     fill(/^Name/, "text-to-911");
     fill(/^Numbers/, "911");
-    fill(/^Bounce-back sender/, "911");
     fill(/^Bounce-back text/, "Call 911.");
     expect(dialog).toHaveTextContent("GSM 7-bit · 9 of 160 characters");
     expect(add()).toBeEnabled();
@@ -195,7 +180,7 @@ describe("Emergency services", () => {
     expect(add()).toBeEnabled();
 
     fill(/^Bounce-back text/, "Make a voice call.");
-    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+    expect(dialog).toHaveTextContent(
       "The text names none of the service's numbers.",
     );
 
@@ -204,10 +189,6 @@ describe("Emergency services", () => {
     expect(add()).toBeDisabled();
 
     fill(/^Numbers/, "911");
-    fill(/^Deadline/, "4");
-    expect(add()).toBeDisabled();
-
-    fill(/^Deadline/, "30");
     fill(/^Name/, "Text To 911");
     expect(add()).toBeDisabled();
   });
@@ -231,12 +212,7 @@ describe("Emergency services", () => {
       target: { value: "999, 112" },
     });
     fireEvent.click(within(dialog).getByLabelText(/^AML/));
-    expect(
-      within(dialog).queryByLabelText(/^Bounce back texts/),
-    ).not.toBeInTheDocument();
-    expect(
-      within(dialog).queryByLabelText(/^Bounce-back text/),
-    ).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/^Bounce-back text/)).toBeDisabled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
 
     await waitFor(() =>
@@ -250,8 +226,7 @@ describe("Emergency services", () => {
             aml: true,
             numbers: ["999", "112"],
             esmes: [],
-            deadline_seconds: 30,
-            bounce_back: { enabled: false, text: "", sender: "" },
+            bounce_back: null,
           },
         },
       ]),
@@ -362,16 +337,8 @@ describe("Emergency records", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("filters the records and exports them", async () => {
+  it("filters the records", async () => {
     const calls = serve();
-    const created = vi.fn(() => "blob:records");
-    vi.stubGlobal(
-      "URL",
-      Object.assign(URL, {
-        createObjectURL: created,
-        revokeObjectURL: vi.fn(),
-      }),
-    );
 
     await openRecords();
 
@@ -398,15 +365,5 @@ describe("Emergency records", () => {
       target: { value: "0123" },
     });
     expect(screen.getByText("An E.164 number.")).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText(/^From/), {
-      target: { value: "" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
-
-    await waitFor(() => expect(created).toHaveBeenCalled());
-    expect(
-      calls.find((c) => c.path === "/api/v1/emergency/texts/export")?.search,
-    ).toBe("?outcome=bounced");
   });
 });

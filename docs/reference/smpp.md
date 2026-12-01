@@ -255,7 +255,8 @@ A two-digit year is read within 49 years before and 50 years after the current y
 | `user_message_reference` | Echoed in the receipt and the SIM answer. |
 | `sm_default_msg_id` | `1` to `254`: `ESME_RINVDFTMSGID`. The SMSC has no canned messages. |
 | `replace_if_present_flag` | `1`: `ESME_RINVSUBREP`. Other values: taken as `0`. |
-| `service_type`, `priority_flag`, other optional parameters | Ignored. |
+| `priority_flag` | `0` to `3`: ignored. A message from an ESME that an [emergency service](../explanation/emergency_texts.md) lists is a priority message. **Convention**. Over `3`: `ESME_RINVPRTFLG`. |
+| `service_type`, other optional parameters | Ignored. |
 
 ### Order of `submit_sm_resp` and `deliver_sm`
 
@@ -276,6 +277,8 @@ When a message from an ESME reaches its final status, the SMSC queues the SIM an
 | Session closed or unbinding during the send | Sent again at once on another receiving session, or on the next bind. |
 | Expiry | The default validity of the [delivery settings](api/delivery.md), from the message's final status. An expired notification is not sent. |
 | ESME deleted | Its notifications are dropped. |
+
+Emergency texts are handled as in [Emergency texts](#emergency-texts).
 
 Notifications are delivered at least once. The SIM answer and the receipt of a message share its `receipted_message_id`, and differ by the message type of `esm_class`.
 
@@ -351,7 +354,7 @@ A SIM that rejects a (U)SIM data download message answers with an RP-ERROR whose
 
 ## Routed messages
 
-A short message from a phone to the number of an [emergency service](emergency_texts.md) goes to the service's ESMEs instead, as in [Delivery to ESMEs](emergency_texts.md#delivery-to-esmes), with `priority_flag` `3`. A `submit_sm` to such a number gets `ESME_RINVDSTADR`. A route cannot hold the number of an emergency service.
+A short message from a phone to the number of an [emergency service](../explanation/emergency_texts.md) goes to the service's ESMEs instead, as in [Emergency texts](#emergency-texts). A `submit_sm` to such a number gets `ESME_RINVDSTADR`. A route cannot hold the number of an emergency service.
 
 An ESME account has routes. A short message to a number that matches a route, whatever submitted it (a phone, the API, or an ESME), is stored with the message status `delegated` and delivered to that ESME as `deliver_sm` on one of its receiver or transceiver sessions. A message to a number with no route goes to the phone through the HSS. Routes are managed with the [ESMEs API](api/esmes.md) or the **SMPP** page of the UI.
 
@@ -392,6 +395,22 @@ The `deliver_sm` carries the SMS-SUBMIT (TS 23.040 §9.2.2.2) the sender submitt
 
 A routed message an ESME submitted itself also gets its [receipt](#delivery-receipts) as asked for in its `registered_delivery`, when it reaches its final status.
 
+### Emergency texts
+
+An emergency text goes to the first ESME of its service with a receiver or transceiver session on a node of the cluster, as a `deliver_sm` with the [routed `deliver_sm` fields](#routed-deliver_sm-fields) and `priority_flag` `3`. What the SMSC does with the text after each event:
+
+| Event | Action |
+| ----- | ------ |
+| `deliver_sm_resp` with `ESME_ROK` | Closed as `delivered`. |
+| `deliver_sm_resp` with `ESME_RTHROTTLED`, `ESME_RX_T_APPN` or `ESME_RSYSERR`, a `generic_nack`, or an error | Sent again to the same ESME after 1, then 2 seconds. On the third failure, sent to the next ESME. |
+| No `deliver_sm_resp` within 5 seconds, or before the deadline when it is sooner | Sent to the next ESME. |
+| `deliver_sm_resp` with any other status, or a text that cannot be made a `deliver_sm` | Sent to the next ESME. |
+| The session ends before the response | Sent again to a session of the same ESME. |
+| The node sending the text leaves the cluster | Sent again within a second to a session of the same ESME on another node. |
+| The ESME has no receiver or transceiver session in the cluster | Sent to the next ESME within a second. |
+| No next ESME | Closed with reason `refused`, or `no_esme` when no ESME is bound. |
+| The deadline, 30 seconds after receipt, passes before an acknowledgement | Closed with reason `timeout`. |
+
 ## `command_status` values
 
 Values the SMSC sends (§5.1.3):
@@ -404,6 +423,7 @@ Values the SMSC sends (§5.1.3):
 | `ESME_RINVCMDID` | `0x00000003` | `generic_nack` | Unsupported or undefined `command_id`. |
 | `ESME_RINVBNDSTS` | `0x00000004` | Response | A request that the session state does not allow. |
 | `ESME_RALYBND` | `0x00000005` | Bind response | A bind in a bound state. |
+| `ESME_RINVPRTFLG` | `0x00000006` | `submit_sm_resp` | `priority_flag` over `3`. |
 | `ESME_RSYSERR` | `0x00000008` | `submit_sm_resp` | The message could not be stored or encoded. |
 | `ESME_RINVSRCADR` | `0x0000000A` | `submit_sm_resp` | `source_addr`. |
 | `ESME_RINVDSTADR` | `0x0000000B` | `submit_sm_resp` | `destination_addr`, or no route to a network-specific, subscriber or abbreviated number. |
@@ -427,7 +447,7 @@ Values the SMSC sends (§5.1.3):
 
 An error response has no body (§4.1.2, §4.1.4, §4.4.2), except `bind_transceiver_resp`, which carries `system_id` (Table 4-6). The SMSC logs the reason of a refused `submit_sm` at level `debug`, with the `system_id`.
 
-Values the SMSC acts on in `deliver_sm_resp`: see [Notifications](#notifications).
+Values the SMSC acts on in `deliver_sm_resp`: see [Notifications](#notifications) and, for emergency texts, [Emergency texts](#emergency-texts).
 
 ## Conventions
 
@@ -448,6 +468,10 @@ Behaviours that SMPP 3.4 does not define:
 | A replaced message's receipt is `DELETED`, with `done date` the replacement time. | [Delivery receipts](#delivery-receipts) |
 | Receipt `err` is the TP-Status in decimal. | [Delivery receipts](#delivery-receipts) |
 | The SIM's answer is an SME Manual/User Acknowledgement, with `receipted_message_id`. | [SIM answers](#sim-answers) |
+| `priority_flag` on `submit_sm` is ignored; a message from an ESME that an emergency service lists is a priority message. | [User data and optional parameters](#user-data-and-optional-parameters) |
+| An emergency text is a `deliver_sm` with `priority_flag` `3`. | [Emergency texts](#emergency-texts) |
+| For an emergency text, `ESME_RTHROTTLED` and `ESME_RSYSERR` are temporary, like `ESME_RX_T_APPN`. | [Emergency texts](#emergency-texts) |
+| For an emergency text, no response within 5 seconds, `ESME_RX_P_APPN`, `ESME_RX_R_APPN` and other statuses send it to the next ESME. | [Emergency texts](#emergency-texts) |
 
 ## Not supported
 

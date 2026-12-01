@@ -26,9 +26,9 @@ Ella SMSC exposes Prometheus metrics at [`GET /api/v1/metrics`](api/metrics.md).
 | `ellasmsc_smpp_notifications_pending` | Gauge | Delivery receipts, SIM answers and [routed messages](smpp.md#routed-messages) not yet sent to an ESME and not expired, by type (`receipt`, `sim_answer`, `mo`). A rise means no receiver of the ESME is bound, or it does not acknowledge them. Exported by the leader only. |
 | `ellasmsc_smpp_notifications_sent_total` | Counter | Delivery receipts, SIM answers and routed messages that reached a final outcome, by type (`receipt`, `sim_answer`, `mo`) and result (`acknowledged`, `rejected`, `expired`, `no_user_data`). |
 | `ellasmsc_smpp_submit_duration_seconds` | Histogram | Time from a `submit_sm` read to its `submit_sm_resp` written. |
-| `ellasmsc_smpp_deliver_attempts_total` | Counter | Completed `deliver_sm` attempts, including retries, by type (`receipt`, `sim_answer`, `mo`) and result (`acknowledged`, `permanent_rejection`, `temporary_refusal`, `timeout`, `generic_nack`, `session_closed`, `canceled`, `error`). |
+| `ellasmsc_smpp_deliver_attempts_total` | Counter | Completed `deliver_sm` attempts, including retries, by type (`receipt`, `sim_answer`, `mo`) and result (`acknowledged`, `permanent_rejection` for `ESME_RX_P_APPN` and `ESME_RX_R_APPN`, `temporary_refusal` for any other error status, `timeout`, `generic_nack`, `session_closed`, `canceled`, `error`). |
 | `ellasmsc_smpp_deliver_duration_seconds` | Histogram | Time from the start of a `deliver_sm` attempt to a response or error, by notification type. Excludes queue wait, retry backoff, and storing the outcome. |
-| `ellasmsc_emergency_texts_total` | Counter | [Emergency texts](emergency_texts.md) that reached an outcome, by service and outcome (`delivered`, `bounced`, `failed`). |
+| `ellasmsc_emergency_texts_total` | Counter | [Emergency texts](../explanation/emergency_texts.md) that reached an outcome, by service and outcome (`delivered`, `bounced`, `failed`). |
 | `ellasmsc_emergency_bounce_backs_total` | Counter | Emergency texts that could not be delivered, by service and reason (`no_esme`, `suspended`, `refused`, `timeout`). |
 | `ellasmsc_emergency_failovers_total` | Counter | Emergency texts sent to the next ESME of their service, by service. |
 | `ellasmsc_emergency_text_ack_duration_seconds` | Histogram | Time from the receipt of an emergency text to its acknowledgement by an ESME, by service. |
@@ -123,9 +123,9 @@ Audit events are logs at level `info` with `msg` set to `audit event`.
 | `update_operator`, `update_delivery`, `update_retention` | The operator, delivery or retention settings were saved, with their values before and after. |
 | `update_oidc` | The single sign-on settings were saved, with the names of the changed fields. |
 | `read_message_content` | The content of a message was read. |
-| `create_emergency_service`, `update_emergency_service`, `delete_emergency_service` | An [emergency service](emergency_texts.md) was created, updated or deleted, with its numbers and ESMEs. |
+| `create_emergency_service`, `update_emergency_service`, `delete_emergency_service` | An [emergency service](../explanation/emergency_texts.md) was created, updated or deleted, with its numbers and ESMEs. |
 | `suspend_emergency_service`, `resume_emergency_service` | An emergency service was suspended, with the reason, or resumed. |
-| `read_emergency_texts`, `export_emergency_texts` | Emergency text records were read or exported, with their number. |
+| `read_emergency_texts` | Emergency text records were read, with their number. |
 | `backup` | The database was backed up. |
 | `restore` | A restore from a backup, successful or failed. |
 | `rotate_encryption_keys` | The encryption keys were rotated. |

@@ -3,19 +3,15 @@ package emergency
 import (
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/ellanetworks/smsc/internal/db"
-	"github.com/ellanetworks/smsc/internal/submission"
 	"github.com/ellanetworks/smsc/internal/tpdu"
 )
 
 const (
-	MinDeadline     = 5 * time.Second
-	MaxDeadline     = 300 * time.Second
-	DefaultDeadline = 30 * time.Second
 	MaxNumbers      = 8
 	MaxESMEs        = 8
+	MaxServices     = 8
 	MaxNameLength   = 63
 	maxNumberDigits = 20
 )
@@ -49,11 +45,6 @@ func ValidNumber(n string) bool {
 	return true
 }
 
-// TS 23.040 clause 9.1.2.5
-func ValidSender(s string) bool {
-	return ValidNumber(s) || submission.IsOriginatorName(s)
-}
-
 // TS 23.038 clause 4
 func BounceBackEncoding(text string) (tpdu.Encoding, int, error) {
 	parts, encoding, err := tpdu.EncodeText(text, 0)
@@ -62,7 +53,7 @@ func BounceBackEncoding(text string) (tpdu.Encoding, int, error) {
 	}
 
 	if len(parts) != 1 {
-		return encoding, len(parts), errors.New("the text must fit one short message: 160 GSM 7-bit or 70 UCS-2 characters")
+		return encoding, len(parts), errors.New("the text must fit one short message: 160 GSM 7-bit septets or 70 UCS-2 characters")
 	}
 
 	return encoding, 1, nil
@@ -97,24 +88,15 @@ func Validate(s db.EmergencyService) error {
 		errs = append(errs, errors.New("esmes must not repeat"))
 	}
 
-	if s.Deadline < MinDeadline || s.Deadline > MaxDeadline || s.Deadline%time.Second != 0 {
-		errs = append(errs, fmt.Errorf("deadline must be %d to %d seconds", int(MinDeadline.Seconds()),
-			int(MaxDeadline.Seconds())))
-	}
-
-	if s.AML && s.BounceBack.Enabled {
+	if s.AML && s.BounceBack != "" {
 		errs = append(errs, errors.New("an AML service has no bounce-back: the phone does not show AML messages"))
 	}
 
-	if b := s.BounceBack; b.Enabled || b.Text != "" || b.Sender != "" {
-		if b.Text == "" {
-			errs = append(errs, errors.New("bounce_back text must not be empty"))
-		} else if _, _, err := BounceBackEncoding(b.Text); err != nil {
-			errs = append(errs, fmt.Errorf("bounce_back text: %w", err))
-		}
-
-		if !ValidSender(b.Sender) {
-			errs = append(errs, errors.New("bounce_back sender must be 1 to 20 digits, or a name of 1 to 11 letters and digits"))
+	if !s.AML {
+		if s.BounceBack == "" {
+			errs = append(errs, errors.New("bounce_back must not be empty"))
+		} else if _, _, err := BounceBackEncoding(s.BounceBack); err != nil {
+			errs = append(errs, fmt.Errorf("bounce_back: %w", err))
 		}
 	}
 

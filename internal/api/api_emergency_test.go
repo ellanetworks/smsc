@@ -40,10 +40,8 @@ func (a *testAPI) createEmergencyService(t *testing.T, params api.EmergencyServi
 
 func textTo911() api.EmergencyServiceParams {
 	return api.EmergencyServiceParams{
-		Name: "text-to-911", Numbers: []string{"911"}, ESMEs: []string{}, DeadlineSeconds: 30,
-		BounceBack: api.EmergencyBounceBack{
-			Enabled: true, Text: "Text to 911 is not available. Please make a voice call to 911.", Sender: "911",
-		},
+		Name: "text-to-911", Numbers: []string{"911"}, ESMEs: []string{},
+		BounceBack: new("Text to 911 is not available. Please make a voice call to 911."),
 	}
 }
 
@@ -72,7 +70,7 @@ func TestEmergencyServiceLifecycle(t *testing.T) {
 
 	created := a.createEmergencyService(t, params)
 	if len(created.ESMEs) != 1 || created.ESMEs[0].SystemID != "tcc" || created.ESMEs[0].Bound ||
-		created.Available || created.Suspension != nil {
+		created.Suspension != nil {
 		t.Fatalf("created = %+v", created)
 	}
 
@@ -101,12 +99,12 @@ func TestEmergencyServiceLifecycle(t *testing.T) {
 		t.Fatalf("resume = %d %q", code, msg)
 	}
 
-	params.DeadlineSeconds, params.Numbers = 60, []string{"911", "9911"}
+	params.Numbers = []string{"911", "9911"}
 	body, _ := json.Marshal(params)
 
 	code, result, msg := a.do(t, http.MethodPut, "/api/v1/emergency/services/text-to-911", string(body))
-	if s := decode[api.EmergencyService](t, result); code != http.StatusOK || s.DeadlineSeconds != 60 ||
-		len(s.Numbers) != 2 || s.Suspension != nil {
+	if s := decode[api.EmergencyService](t, result); code != http.StatusOK || len(s.Numbers) != 2 ||
+		s.Suspension != nil {
 		t.Fatalf("PUT = %d %q %+v", code, msg, s)
 	}
 
@@ -136,8 +134,7 @@ func TestEmergencyServiceRefusals(t *testing.T) {
 		"the same name":       {func(p *api.EmergencyServiceParams) { p.Numbers = []string{"999"} }, http.StatusConflict},
 		"a taken number":      {func(p *api.EmergencyServiceParams) { p.Name = "other" }, http.StatusConflict},
 		"an unknown ESME":     {func(p *api.EmergencyServiceParams) { p.Name, p.ESMEs = "other", []string{"nope"} }, http.StatusBadRequest},
-		"a long bounce-back":  {func(p *api.EmergencyServiceParams) { p.Name, p.BounceBack.Text = "other", strings.Repeat("a", 161) }, http.StatusBadRequest},
-		"a long deadline":     {func(p *api.EmergencyServiceParams) { p.Name, p.DeadlineSeconds = "other", 301 }, http.StatusBadRequest},
+		"a long bounce-back":  {func(p *api.EmergencyServiceParams) { p.Name, p.BounceBack = "other", new(strings.Repeat("a", 161)) }, http.StatusBadRequest},
 		"a name with a space": {func(p *api.EmergencyServiceParams) { p.Name = "text to 911" }, http.StatusBadRequest},
 	} {
 		p := textTo911()
@@ -197,23 +194,8 @@ func TestEmergencyTextRecords(t *testing.T) {
 		t.Fatalf("GET one text = %d %+v", code, got)
 	}
 
-	rec := serve(a.handler, request(http.MethodGet, "/api/v1/emergency/texts/export", "", a.token))
-	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/csv") {
-		t.Fatalf("export = %d %s", rec.Code, rec.Header().Get("Content-Type"))
-	}
-
-	lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n")
-	if len(lines) != 2 || !strings.HasPrefix(lines[0], "id,message_id,service") ||
-		!strings.Contains(lines[1], "text-to-911") {
-		t.Fatalf("export = %q", rec.Body.String())
-	}
-
 	if events := a.auditEvents(t, "read_emergency_texts"); len(events) != 3 {
 		t.Fatalf("read audit = %v", events)
-	}
-
-	if events := a.auditEvents(t, "export_emergency_texts"); len(events) != 1 {
-		t.Fatalf("export audit = %v", events)
 	}
 }
 
@@ -272,7 +254,7 @@ func TestAMLServiceSharesNumbersWithoutBounceBack(t *testing.T) {
 	aml := api.EmergencyServiceParams{Name: "aml", AML: true, Numbers: []string{"911"}, ESMEs: []string{"tcc"}}
 
 	created := a.createEmergencyService(t, aml)
-	if !created.AML || created.BounceBack.Enabled {
+	if !created.AML || created.BounceBack != nil {
 		t.Fatalf("AML service = %+v", created)
 	}
 
@@ -282,5 +264,22 @@ func TestAMLServiceSharesNumbersWithoutBounceBack(t *testing.T) {
 	if code, _, msg := a.do(t, http.MethodPost, "/api/v1/emergency/services", string(body)); code != http.StatusBadRequest ||
 		!strings.Contains(msg, "AML") {
 		t.Fatalf("an AML service with a bounce-back = %d %q", code, msg)
+	}
+}
+
+func TestAtMostEightEmergencyServices(t *testing.T) {
+	a := newEmergencyAPI(t)
+
+	for i := range 8 {
+		a.createEmergencyService(t, api.EmergencyServiceParams{
+			Name: "service-" + strconv.Itoa(i), Numbers: []string{strconv.Itoa(900 + i)}, ESMEs: []string{}, BounceBack: textTo911().BounceBack,
+		})
+	}
+
+	body, _ := json.Marshal(api.EmergencyServiceParams{Name: "ninth", Numbers: []string{"999"}, ESMEs: []string{}, BounceBack: textTo911().BounceBack})
+
+	if code, _, msg := a.do(t, http.MethodPost, "/api/v1/emergency/services", string(body)); code != http.StatusBadRequest ||
+		!strings.Contains(msg, "8 emergency services") {
+		t.Fatalf("a ninth service = %d %q", code, msg)
 	}
 }

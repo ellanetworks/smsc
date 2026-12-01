@@ -41,17 +41,13 @@ var (
 	ErrEmergencyNumber = errors.New("the recipient is an emergency number")
 )
 
-type BounceBack struct {
-	Enabled bool
-	Text    string
-	Sender  string
-}
-
 type Suspension struct {
 	At     time.Time
 	By     string
 	Reason string
 }
+
+const EmergencyDeadline = 30 * time.Second
 
 type EmergencyService struct {
 	ID         int64
@@ -59,8 +55,7 @@ type EmergencyService struct {
 	AML        bool
 	Numbers    []string
 	ESMEs      []int64
-	Deadline   time.Duration
-	BounceBack BounceBack
+	BounceBack string
 	Suspension *Suspension
 	CreatedAt  time.Time
 }
@@ -103,25 +98,23 @@ func (d *DB) emergencyEnabled() bool {
 	return d.Schema() >= emergencySchema
 }
 
-const emergencyServiceColumns = `id, name, aml, deadline, bounce_back_enabled, bounce_back_text, bounce_back_sender,
+const emergencyServiceColumns = `id, name, aml, bounce_back_text,
 	suspended_at, suspended_by, suspend_reason, created_at`
 
 func scanEmergencyService(row rowScanner) (EmergencyService, error) {
 	var (
 		s         EmergencyService
-		deadline  int64
 		suspended sql.Null[int64]
 		by        string
 		reason    string
 		created   int64
 	)
 
-	if err := row.Scan(&s.ID, &s.Name, &s.AML, &deadline, &s.BounceBack.Enabled, &s.BounceBack.Text,
-		&s.BounceBack.Sender, &suspended, &by, &reason, &created); err != nil {
+	if err := row.Scan(&s.ID, &s.Name, &s.AML, &s.BounceBack,
+		&suspended, &by, &reason, &created); err != nil {
 		return EmergencyService{}, err
 	}
 
-	s.Deadline = time.Duration(deadline)
 	s.CreatedAt = time.Unix(0, created).UTC()
 
 	if suspended.Valid {
@@ -256,9 +249,9 @@ func (d *DB) CreateEmergencyService(ctx context.Context, s EmergencyService) (_ 
 }
 
 func applyCreateEmergencyService(a *applyCtx, s EmergencyService) (int64, error) {
-	res, err := a.tx.ExecContext(a.ctx, `INSERT INTO emergency_services (name, aml, deadline, bounce_back_enabled,
-		bounce_back_text, bounce_back_sender, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, s.Name, s.AML,
-		int64(s.Deadline), s.BounceBack.Enabled, s.BounceBack.Text, s.BounceBack.Sender, s.CreatedAt.UTC().UnixNano())
+	res, err := a.tx.ExecContext(a.ctx, `INSERT INTO emergency_services (name, aml,
+		bounce_back_text, created_at) VALUES (?, ?, ?, ?)`, s.Name, s.AML,
+		s.BounceBack, s.CreatedAt.UTC().UnixNano())
 	if isUnique(err) {
 		return 0, ErrAlreadyExists
 	}
@@ -296,9 +289,9 @@ func (d *DB) UpdateEmergencyService(ctx context.Context, s EmergencyService) (er
 }
 
 func applyUpdateEmergencyService(a *applyCtx, s EmergencyService) (struct{}, error) {
-	res, err := a.tx.ExecContext(a.ctx, `UPDATE emergency_services SET name = ?, aml = ?, deadline = ?,
-		bounce_back_enabled = ?, bounce_back_text = ?, bounce_back_sender = ? WHERE id = ?`, s.Name, s.AML,
-		int64(s.Deadline), s.BounceBack.Enabled, s.BounceBack.Text, s.BounceBack.Sender, s.ID)
+	res, err := a.tx.ExecContext(a.ctx, `UPDATE emergency_services SET name = ?, aml = ?,
+		bounce_back_text = ? WHERE id = ?`, s.Name, s.AML,
+		s.BounceBack, s.ID)
 	if isUnique(err) {
 		return struct{}{}, ErrAlreadyExists
 	}
@@ -512,7 +505,7 @@ func (d *DB) EmergencyServicesUsing(ctx context.Context, esmeID int64) (_ []stri
 	return out, rows.Err()
 }
 
-func (d *DB) IsEmergencyNumber(ctx context.Context, number string) (_ bool, err error) {
+func (d *DB) IsEmergencyNumber(ctx context.Context, number string, aml bool) (_ bool, err error) {
 	defer d.observe(&err)()
 
 	if !d.emergencyEnabled() || number == "" {
@@ -521,8 +514,8 @@ func (d *DB) IsEmergencyNumber(ctx context.Context, number string) (_ bool, err 
 
 	var found bool
 
-	if err := d.reader().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM emergency_numbers WHERE number = ?)`,
-		number).Scan(&found); err != nil {
+	if err := d.reader().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM emergency_numbers WHERE number = ? AND aml <= ?)`,
+		number, aml).Scan(&found); err != nil {
 		return false, fmt.Errorf("emergency number: %w", err)
 	}
 
@@ -624,7 +617,7 @@ func (d *DB) prepareEmergency(ctx context.Context, r *messageRecord) error {
 	intake := &emergencyIntake{AML: aml, Concatenation: concatenationOf(r.TPDU)}
 
 	if !aml {
-		bounce, err := d.bounceBack(ctx, id, r.Originator.Digits, r.SubmittedAt)
+		bounce, err := d.bounceBack(ctx, id, number, r.Originator.Digits, r.SubmittedAt)
 		if err != nil {
 			return err
 		}
@@ -637,28 +630,18 @@ func (d *DB) prepareEmergency(ctx context.Context, r *messageRecord) error {
 	return nil
 }
 
-// TS 23.040 clause 9.1.2.5
-func senderAddress(sender string) Address {
-	for i := range len(sender) {
-		if sender[i] < '0' || sender[i] > '9' {
-			return Address{Digits: sender, TypeOfNumber: tpdu.TypeOfNumberAlphanumeric}
-		}
-	}
-
-	return Address{Digits: sender, TypeOfNumber: tonUnknown, NumberingPlan: tpdu.NumberingPlanISDN}
-}
-
-func (d *DB) bounceBack(ctx context.Context, serviceID int64, msisdn string, at time.Time) (*messageRecord, error) {
+func (d *DB) bounceBack(ctx context.Context, serviceID int64, number, msisdn string, at time.Time) (*messageRecord,
+	error,
+) {
 	var (
-		enabled      bool
-		text, sender string
-		validity     int64
+		text     string
+		validity int64
 	)
 
-	err := d.reader().QueryRowContext(ctx, `SELECT s.bounce_back_enabled, s.bounce_back_text, s.bounce_back_sender,
-		dl.default_validity FROM emergency_services s, delivery dl WHERE s.id = ? AND dl.id = 1`, serviceID).
-		Scan(&enabled, &text, &sender, &validity)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !enabled {
+	err := d.reader().QueryRowContext(ctx, `SELECT s.bounce_back_text, dl.default_validity
+		FROM emergency_services s, delivery dl WHERE s.id = ? AND dl.id = 1`, serviceID).
+		Scan(&text, &validity)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && text == "" {
 		return nil, nil
 	}
 
@@ -688,7 +671,7 @@ func (d *DB) bounceBack(ctx context.Context, serviceID int64, msisdn string, at 
 
 	r := messageRecord{
 		NewMessage: NewMessage{
-			Originator:  senderAddress(sender),
+			Originator:  Address{Digits: number, TypeOfNumber: tonUnknown, NumberingPlan: tpdu.NumberingPlanISDN},
 			Recipient:   Address{Digits: msisdn, TypeOfNumber: tpdu.TypeOfNumberInternational, NumberingPlan: tpdu.NumberingPlanISDN},
 			MSISDN:      msisdn,
 			Origin:      OriginAPI,
@@ -807,7 +790,7 @@ func createEmergency(a *applyCtx, record messageRecord, match emergencyMatch) (i
 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO esme_deliveries (message_id, esme_id, route, expires_at,
 		next_attempt_at, attempts, emergency_service_id, esme_position) VALUES (?, ?, ?, ?, ?, 0, ?, ?)`, id, t.esmeID,
-		match.number, m.SubmittedAt.Add(s.Deadline).UTC().UnixNano(), at, s.ID, t.position); err != nil {
+		match.number, m.SubmittedAt.Add(EmergencyDeadline).UTC().UnixNano(), at, s.ID, t.position); err != nil {
 		return 0, err
 	}
 
@@ -940,7 +923,8 @@ type openEmergency struct {
 	serviceID int64
 	position  int
 	expiresAt int64
-	claimed   bool
+	esmeID    int64
+	claimedBy string
 }
 
 func openEmergencyDelivery(a *applyCtx, id int64) (*openEmergency, error) {
@@ -950,8 +934,8 @@ func openEmergencyDelivery(a *applyCtx, id int64) (*openEmergency, error) {
 	)
 
 	err := a.tx.QueryRowContext(a.ctx, `SELECT id, message_id, emergency_service_id, esme_position, expires_at,
-		claimed_by FROM esme_deliveries WHERE id = ? AND result IS NULL AND emergency_service_id IS NOT NULL`, id).
-		Scan(&e.id, &e.messageID, &e.serviceID, &e.position, &e.expiresAt, &claimed)
+		esme_id, claimed_by FROM esme_deliveries WHERE id = ? AND result IS NULL AND emergency_service_id IS NOT NULL`, id).
+		Scan(&e.id, &e.messageID, &e.serviceID, &e.position, &e.expiresAt, &e.esmeID, &claimed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -960,9 +944,18 @@ func openEmergencyDelivery(a *applyCtx, id int64) (*openEmergency, error) {
 		return nil, err
 	}
 
-	e.claimed = claimed.Valid
+	e.claimedBy = claimed.V
 
 	return &e, nil
+}
+
+func claimHeld(a *applyCtx, e openEmergency) (bool, error) {
+	var held bool
+
+	err := a.tx.QueryRowContext(a.ctx, `SELECT EXISTS (SELECT 1 FROM smpp_sessions WHERE esme_id = ? AND node_id = ?
+		AND bind_type IN ('receiver', 'transceiver'))`, e.esmeID, e.claimedBy).Scan(&held)
+
+	return held, err
 }
 
 func advanceEmergency(a *applyCtx, e openEmergency, at time.Time, reason EmergencyReason, bounce *messageRecord) (
@@ -1046,14 +1039,14 @@ func applyFailoverEmergency(a *applyCtx, p failoverEmergency) (EmergencyResult, 
 
 func (d *DB) bounceBackForDelivery(ctx context.Context, id int64, at time.Time) (*messageRecord, error) {
 	var (
-		serviceID int64
-		msisdn    string
+		serviceID      int64
+		number, msisdn string
 	)
 
-	err := d.reader().QueryRowContext(ctx, `SELECT d.emergency_service_id, m.originator FROM esme_deliveries d
+	err := d.reader().QueryRowContext(ctx, `SELECT d.emergency_service_id, t.number, m.originator FROM esme_deliveries d
 		JOIN messages m ON m.id = d.message_id JOIN emergency_texts t ON t.message_id = d.message_id
 		WHERE d.id = ? AND d.emergency_service_id IS NOT NULL AND t.aml = 0`, id).
-		Scan(&serviceID, &msisdn)
+		Scan(&serviceID, &number, &msisdn)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -1062,7 +1055,7 @@ func (d *DB) bounceBackForDelivery(ctx context.Context, id int64, at time.Time) 
 		return nil, err
 	}
 
-	return d.bounceBack(ctx, serviceID, msisdn, at)
+	return d.bounceBack(ctx, serviceID, number, msisdn, at)
 }
 
 type sweepItem struct {
@@ -1085,7 +1078,10 @@ func (d *DB) SweepEmergencies(ctx context.Context, now time.Time) (_ []Emergency
 	rows, err := d.reader().QueryContext(ctx, `SELECT d.id FROM esme_deliveries d
 		WHERE d.result IS NULL AND d.emergency_service_id IS NOT NULL AND (d.expires_at <= ?
 		OR d.claimed_by IS NULL AND NOT EXISTS (SELECT 1 FROM smpp_sessions s WHERE s.esme_id = d.esme_id
-		AND s.bind_type IN ('receiver', 'transceiver'))) ORDER BY d.id`, now.UTC().UnixNano())
+		AND s.bind_type IN ('receiver', 'transceiver'))
+		OR d.claimed_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM smpp_sessions s WHERE s.esme_id = d.esme_id
+		AND s.node_id = d.claimed_by AND s.bind_type IN ('receiver', 'transceiver'))) ORDER BY d.id`,
+		now.UTC().UnixNano())
 	if err != nil {
 		return nil, fmt.Errorf("sweep emergency texts: %w", err)
 	}
@@ -1159,14 +1155,20 @@ func applySweepEmergencies(a *applyCtx, p sweepEmergencies) ([]EmergencyResult, 
 			continue
 		}
 
-		if e.claimed {
-			continue
-		}
+		if e.claimedBy != "" {
+			held, err := claimHeld(a, *e)
+			if err != nil {
+				return nil, err
+			}
 
-		var esmeID int64
-		if err := a.tx.QueryRowContext(a.ctx, `SELECT esme_id FROM esme_deliveries WHERE id = ?`, e.id).
-			Scan(&esmeID); err != nil {
-			return nil, err
+			if held {
+				continue
+			}
+
+			if _, err := a.tx.ExecContext(a.ctx, `UPDATE esme_deliveries SET claimed_by = NULL, next_attempt_at = ?
+				WHERE id = ?`, now, e.id); err != nil {
+				return nil, err
+			}
 		}
 
 		esmes, err := emergencyESMEs(a, e.serviceID)
@@ -1175,7 +1177,7 @@ func applySweepEmergencies(a *applyCtx, p sweepEmergencies) ([]EmergencyResult, 
 		}
 
 		bound := slices.ContainsFunc(esmes, func(t emergencyESME) bool {
-			return t.position == e.position && t.esmeID == esmeID && t.bound
+			return t.position == e.position && t.esmeID == e.esmeID && t.bound
 		})
 		if bound {
 			continue

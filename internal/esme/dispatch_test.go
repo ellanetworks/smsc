@@ -19,16 +19,23 @@ import (
 
 type fakeConn struct {
 	got    chan *smpp.DeliverSM
+	ctxs   chan context.Context
 	answer func(*smpp.DeliverSM) (smpp.CommandStatus, error)
 	closed atomic.Bool
 }
 
 func newFakeConn() *fakeConn {
-	return &fakeConn{got: make(chan *smpp.DeliverSM, 32)}
+	return &fakeConn{got: make(chan *smpp.DeliverSM, 32), ctxs: make(chan context.Context, 32)}
 }
 
-func (c *fakeConn) Deliver(_ context.Context, d *smpp.DeliverSM) (smpp.CommandStatus, error) {
+func (c *fakeConn) Deliver(ctx context.Context, d *smpp.DeliverSM) (smpp.CommandStatus, error) {
 	answer := c.answer
+
+	select {
+	case c.ctxs <- ctx:
+	default:
+	}
+
 	c.got <- d
 
 	if answer != nil {

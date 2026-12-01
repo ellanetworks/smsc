@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/ellanetworks/core/diameter"
@@ -21,7 +22,7 @@ type MessageStore interface {
 }
 
 type emergencyNumbers interface {
-	IsEmergencyNumber(ctx context.Context, number string) (bool, error)
+	IsEmergencyNumber(ctx context.Context, number string, aml bool) (bool, error)
 }
 
 type Handler struct {
@@ -101,11 +102,11 @@ func (h *Handler) moForwardShortMessage(ctx context.Context, req *diameter.Messa
 	if db.ServedByHSS(submit.Destination.TypeOfNumber) {
 		if recipient, err = current.Operator.Numbering.International(submit.Destination.TypeOfNumber,
 			submit.Destination.Digits); err != nil || !tgpp.ValidE164(recipient) {
-			if !h.emergencyNumber(ctx, submit.Destination) {
+			if !h.emergencyNumber(ctx, submit.Destination, tpdu.IsAML(smRPUI.Data)) {
 				return h.submitRejected(ctx, req, tpdu.FailureInvalidSMEAddress, receivedAt)
 			}
 
-			recipient = submit.Destination.Digits
+			recipient, _, _ = strings.Cut(submit.Destination.Digits, "#")
 		}
 	}
 
@@ -250,13 +251,15 @@ func withRequestID(ctx context.Context, req *diameter.Message) context.Context {
 	return db.WithRequestID(ctx, db.RequestIDOf(originHost.Data, sessionID.Data, e2e[:]))
 }
 
-func (h *Handler) emergencyNumber(ctx context.Context, a tpdu.Address) bool {
+func (h *Handler) emergencyNumber(ctx context.Context, a tpdu.Address, aml bool) bool {
 	numbers, ok := h.Store.(emergencyNumbers)
 	if !ok || a.TypeOfNumber == tpdu.TypeOfNumberInternational {
 		return false
 	}
 
-	found, err := numbers.IsEmergencyNumber(ctx, a.Digits)
+	number, _, _ := strings.Cut(a.Digits, "#")
+
+	found, err := numbers.IsEmergencyNumber(ctx, number, aml)
 	if err != nil {
 		h.Logger.WarnContext(ctx, "failed to check for an emergency number", slog.Any("error", err))
 	}

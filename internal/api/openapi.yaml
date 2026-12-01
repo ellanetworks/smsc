@@ -792,32 +792,6 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
-  /api/v1/emergency/texts/export:
-    get:
-      tags: [Emergency]
-      operationId: exportEmergencyTexts
-      summary: Export emergency text records
-      description: Every matching record as CSV, newest first, with the fields of EmergencyText as columns. Audited.
-      parameters:
-        - $ref: "#/components/parameters/EmergencyTextService"
-        - $ref: "#/components/parameters/EmergencyTextOutcome"
-        - $ref: "#/components/parameters/EmergencyTextFrom"
-        - $ref: "#/components/parameters/EmergencyTextStart"
-        - $ref: "#/components/parameters/EmergencyTextEnd"
-      responses:
-        "200":
-          description: OK
-          content:
-            text/csv:
-              schema:
-                type: string
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-
   /api/v1/emergency/texts/{id}:
     get:
       tags: [Emergency]
@@ -3503,21 +3477,6 @@ components:
           description: How long an emergency text record is kept after the text is received. Without it, it stays.
           example: 730
 
-    EmergencyBounceBack:
-      type: object
-      additionalProperties: false
-      required: [enabled, text, sender]
-      properties:
-        enabled:
-          type: boolean
-        text:
-          type: string
-          description: One short message, 160 GSM 7-bit or 70 UCS-2 characters.
-        sender:
-          type: string
-          description: 1 to 20 digits, or a name of 1 to 11 letters and digits.
-          example: "911"
-
     EmergencyServiceParams:
       type: object
       additionalProperties: false
@@ -3547,18 +3506,13 @@ components:
           description: The system_ids of the ESMEs that receive the texts, in order of preference.
           items:
             type: string
-        deadline_seconds:
-          type: integer
-          minimum: 5
-          maximum: 300
-          default: 30
-          description: Time from receipt to the first acknowledgement by an ESME, after which the text is bounced back.
         bounce_back:
-          $ref: "#/components/schemas/EmergencyBounceBack"
+          type: [string, "null"]
+          description: Text of the bounce-back, one short message of 160 GSM 7-bit septets or 70 UCS-2 characters. Required unless aml is true; absent or null for an AML service.
 
     EmergencyService:
       type: object
-      required: [name, aml, numbers, esmes, deadline_seconds, bounce_back, suspension, available, created_at]
+      required: [name, aml, numbers, esmes, bounce_back, suspension, created_at]
       properties:
         name:
           type: string
@@ -3579,10 +3533,9 @@ components:
               bound:
                 type: boolean
                 description: True when the ESME has a receiver or transceiver session on a node of the cluster.
-        deadline_seconds:
-          type: integer
         bounce_back:
-          $ref: "#/components/schemas/EmergencyBounceBack"
+          type: [string, "null"]
+          description: Text of the bounce-back, sent from the number the phone texted. Null for an AML service.
         suspension:
           type: [object, "null"]
           required: [at, by, reason]
@@ -3594,9 +3547,6 @@ components:
               type: string
             reason:
               type: string
-        available:
-          type: boolean
-          description: True when the service is not suspended and one of its ESMEs is bound.
         created_at:
           type: string
           format: date-time

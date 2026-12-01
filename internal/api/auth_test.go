@@ -194,7 +194,6 @@ func TestRoles(t *testing.T) {
 		"POST /api/v1/emergency/services/x/suspend":            admin | networkManager,
 		"POST /api/v1/emergency/services/x/resume":             admin | networkManager,
 		"GET /api/v1/emergency/texts":                          admin | networkManager,
-		"GET /api/v1/emergency/texts/export":                   admin | networkManager,
 		"GET /api/v1/emergency/texts/1":                        admin | networkManager,
 		"GET /api/v1/operator":                                 admin | readOnly | networkManager,
 		"PUT /api/v1/operator":                                 admin | networkManager,

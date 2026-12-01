@@ -1,6 +1,5 @@
 import { Chip, type ChipProps } from "@mui/material";
 import type { DiameterPeerState } from "@/queries/diameter";
-import type { EmergencyService } from "@/queries/emergency";
 import type { MessageStatus } from "@/queries/messages";
 import { capitalized } from "@/utils/labels";
 
@@ -101,14 +100,4 @@ export function DiameterStateChip({ state }: { state: DiameterPeerState }) {
       size="small"
     />
   );
-}
-
-export function ServiceStatusChip({ service }: { service: EmergencyService }) {
-  if (service.suspension) {
-    return <Chip label="Suspended" color="error" size="small" />;
-  }
-  if (!service.available) {
-    return <Chip label="No bound ESME" color="error" size="small" />;
-  }
-  return <Chip label="Available" color="success" size="small" />;
 }

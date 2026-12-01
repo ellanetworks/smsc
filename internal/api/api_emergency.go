@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,7 +17,6 @@ const (
 	maxSuspendReason      = 200
 	defaultEmergencyTexts = 50
 	maxEmergencyTexts     = 500
-	exportPage            = 1000
 )
 
 type EmergencyStore interface {
@@ -34,12 +32,6 @@ type EmergencyStore interface {
 	EmergencyServicesUsing(ctx context.Context, esmeID int64) ([]string, error)
 }
 
-type EmergencyBounceBack struct {
-	Enabled bool   `json:"enabled"`
-	Text    string `json:"text"`
-	Sender  string `json:"sender"`
-}
-
 type EmergencySuspension struct {
 	At     string `json:"at"`
 	By     string `json:"by"`
@@ -52,24 +44,21 @@ type EmergencyESME struct {
 }
 
 type EmergencyService struct {
-	Name            string               `json:"name"`
-	AML             bool                 `json:"aml"`
-	Numbers         []string             `json:"numbers"`
-	ESMEs           []EmergencyESME      `json:"esmes"`
-	DeadlineSeconds int64                `json:"deadline_seconds"`
-	BounceBack      EmergencyBounceBack  `json:"bounce_back"`
-	Suspension      *EmergencySuspension `json:"suspension"`
-	Available       bool                 `json:"available"`
-	CreatedAt       string               `json:"created_at"`
+	Name       string               `json:"name"`
+	AML        bool                 `json:"aml"`
+	Numbers    []string             `json:"numbers"`
+	ESMEs      []EmergencyESME      `json:"esmes"`
+	BounceBack *string              `json:"bounce_back"`
+	Suspension *EmergencySuspension `json:"suspension"`
+	CreatedAt  string               `json:"created_at"`
 }
 
 type EmergencyServiceParams struct {
-	Name            string              `json:"name"`
-	AML             bool                `json:"aml"`
-	Numbers         []string            `json:"numbers"`
-	ESMEs           []string            `json:"esmes"`
-	DeadlineSeconds int64               `json:"deadline_seconds"`
-	BounceBack      EmergencyBounceBack `json:"bounce_back"`
+	Name       string   `json:"name"`
+	AML        bool     `json:"aml"`
+	Numbers    []string `json:"numbers"`
+	ESMEs      []string `json:"esmes"`
+	BounceBack *string  `json:"bounce_back"`
 }
 
 type SuspendEmergencyParams struct {
@@ -130,26 +119,25 @@ func loadESMENames(ctx context.Context, cfg Config) (esmeNames, error) {
 
 func emergencyServiceResponse(s db.EmergencyService, names esmeNames) EmergencyService {
 	resp := EmergencyService{
-		Name:            s.Name,
-		AML:             s.AML,
-		Numbers:         s.Numbers,
-		ESMEs:           make([]EmergencyESME, 0, len(s.ESMEs)),
-		DeadlineSeconds: int64(s.Deadline / time.Second),
-		BounceBack:      EmergencyBounceBack(s.BounceBack),
-		CreatedAt:       formatTime(s.CreatedAt),
+		Name:      s.Name,
+		AML:       s.AML,
+		Numbers:   s.Numbers,
+		ESMEs:     make([]EmergencyESME, 0, len(s.ESMEs)),
+		CreatedAt: formatTime(s.CreatedAt),
+	}
+
+	if !s.AML {
+		resp.BounceBack = &s.BounceBack
 	}
 
 	for _, id := range s.ESMEs {
-		t := EmergencyESME{SystemID: names.byID[id], Bound: names.bound[id]}
-		resp.ESMEs = append(resp.ESMEs, t)
-		resp.Available = resp.Available || t.Bound
+		resp.ESMEs = append(resp.ESMEs, EmergencyESME{SystemID: names.byID[id], Bound: names.bound[id]})
 	}
 
 	if s.Suspension != nil {
 		resp.Suspension = &EmergencySuspension{
 			At: formatTime(s.Suspension.At), By: s.Suspension.By, Reason: s.Suspension.Reason,
 		}
-		resp.Available = false
 	}
 
 	return resp
@@ -219,21 +207,19 @@ func emergencyServiceOf(w http.ResponseWriter, r *http.Request, cfg Config, p Em
 	names esmeNames,
 ) (db.EmergencyService, bool) {
 	s := db.EmergencyService{
-		Name:       p.Name,
-		AML:        p.AML,
-		Numbers:    p.Numbers,
-		ESMEs:      make([]int64, 0, len(p.ESMEs)),
-		Deadline:   time.Duration(p.DeadlineSeconds) * time.Second,
-		BounceBack: db.BounceBack(p.BounceBack),
-		CreatedAt:  cfg.Now(),
+		Name:      p.Name,
+		AML:       p.AML,
+		Numbers:   p.Numbers,
+		ESMEs:     make([]int64, 0, len(p.ESMEs)),
+		CreatedAt: cfg.Now(),
 	}
 
 	if s.Numbers == nil {
 		s.Numbers = []string{}
 	}
 
-	if p.DeadlineSeconds == 0 {
-		s.Deadline = emergency.DefaultDeadline
+	if p.BounceBack != nil {
+		s.BounceBack = *p.BounceBack
 	}
 
 	for _, systemID := range p.ESMEs {
@@ -290,6 +276,19 @@ func CreateEmergencyService(a *auth) http.Handler {
 
 		s, ok := emergencyServiceOf(w, r, cfg, params, names)
 		if !ok {
+			return
+		}
+
+		existing, err := cfg.Emergency.ListEmergencyServices(r.Context())
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "Failed to create the emergency service", err, cfg.Logger)
+			return
+		}
+
+		if len(existing) >= emergency.MaxServices {
+			writeError(w, r, http.StatusBadRequest, fmt.Sprintf("There are already %d emergency services, the most there "+
+				"can be", emergency.MaxServices), nil, cfg.Logger)
+
 			return
 		}
 
@@ -587,69 +586,4 @@ func GetEmergencyText(a *auth) http.Handler {
 
 		writeResponse(w, r, emergencyTextResponse(t), http.StatusOK, cfg.Logger)
 	})
-}
-
-var emergencyCSVHeader = []string{
-	"id", "message_id", "service", "aml", "imsi", "from", "number", "received_at", "esme", "failovers", "acknowledged_at",
-	"closed_at", "outcome", "reason", "bounce_back_message_id",
-}
-
-func ExportEmergencyTexts(a *auth) http.Handler {
-	cfg := a.cfg
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f, ok := emergencyTextFilter(w, r, cfg)
-		if !ok {
-			return
-		}
-
-		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="emergency_texts.csv"`)
-
-		out := csv.NewWriter(w)
-		_ = out.Write(emergencyCSVHeader)
-
-		var (
-			before int64
-			rows   int
-		)
-
-		for {
-			texts, err := cfg.Emergency.ListEmergencyTexts(r.Context(), f, before, exportPage)
-			if err != nil {
-				cfg.Logger.ErrorContext(r.Context(), "failed to export emergency texts", "error", err)
-				break
-			}
-
-			for _, t := range texts {
-				e := emergencyTextResponse(t)
-				_ = out.Write([]string{
-					strconv.FormatInt(e.ID, 10), strconv.FormatInt(e.MessageID, 10), e.Service, strconv.FormatBool(e.AML), e.IMSI, e.From, e.Number,
-					e.ReceivedAt, e.ESME, strconv.Itoa(e.Failovers), e.AcknowledgedAt, e.ClosedAt, e.Outcome, e.Reason,
-					optionalID(e.BounceBackMessageID),
-				})
-			}
-
-			rows += len(texts)
-
-			if len(texts) < exportPage {
-				break
-			}
-
-			before = texts[len(texts)-1].ID
-		}
-
-		out.Flush()
-
-		p, _ := PrincipalFrom(r.Context())
-		a.audit(r, "export_emergency_texts", p.Email, fmt.Sprintf("%d emergency text records exported", rows))
-	})
-}
-
-func optionalID(id int64) string {
-	if id == 0 {
-		return ""
-	}
-
-	return strconv.FormatInt(id, 10)
 }

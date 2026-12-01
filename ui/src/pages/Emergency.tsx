@@ -16,7 +16,6 @@ import {
 import {
   Add as AddIcon,
   Delete as DeleteIcon,
-  Download as DownloadIcon,
   Edit as EditIcon,
   PauseCircle as SuspendIcon,
   PlayCircle as ResumeIcon,
@@ -29,7 +28,6 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import ConfirmDialog from "@/components/ConfirmDialog";
-import { ServiceStatusChip } from "@/components/chips";
 import EmergencyServiceDialog from "@/components/EmergencyServiceDialog";
 import PageHeader from "@/components/PageHeader";
 import QueryAlert from "@/components/QueryAlert";
@@ -49,7 +47,6 @@ import {
   type EmergencyService,
   type EmergencyText,
   type EmergencyTextFilter,
-  exportEmergencyTexts,
   listEmergencyServices,
   listEmergencyTexts,
   reasonLabels,
@@ -120,7 +117,9 @@ const serviceColumns = (
           {row.esmes.map((t) => (
             <Tooltip
               key={t.system_id}
-              title={t.bound ? "Bound as a receiver" : "Not bound"}
+              title={
+                t.bound ? "Bound as a receiver or transceiver" : "Not bound"
+              }
               arrow
             >
               <Chip
@@ -135,46 +134,19 @@ const serviceColumns = (
       ),
   },
   {
-    field: "deadline_seconds",
-    headerName: "Deadline",
-    width: 100,
-    valueGetter: (_value, row) => `${row.deadline_seconds} s`,
-  },
-  {
     field: "bounce_back",
     headerName: "Bounce-Back",
     flex: 1.4,
     minWidth: 220,
     renderCell: ({ row }) =>
-      row.bounce_back.enabled ? (
-        <Tooltip
-          title={`From ${row.bounce_back.sender}: ${row.bounce_back.text}`}
-          arrow
-        >
+      row.bounce_back ? (
+        <Tooltip title={row.bounce_back} arrow>
           <Typography variant="body2" noWrap sx={{ minWidth: 0 }}>
-            {row.bounce_back.text}
+            {row.bounce_back}
           </Typography>
         </Tooltip>
       ) : (
-        "Off"
-      ),
-  },
-  {
-    field: "status",
-    headerName: "Status",
-    minWidth: 170,
-    renderCell: ({ row }) =>
-      row.suspension ? (
-        <Tooltip
-          title={`${row.suspension.reason} · by ${row.suspension.by} · ${formatTimestamp(row.suspension.at)}`}
-          arrow
-        >
-          <span>
-            <ServiceStatusChip service={row} />
-          </span>
-        </Tooltip>
-      ) : (
-        <ServiceStatusChip service={row} />
+        "None"
       ),
   },
   ...(editable || suspendable
@@ -263,7 +235,7 @@ function SuspendDialog({
   return (
     <ConfirmDialog
       title="Suspend Emergency Service"
-      description={`While ${service.name} is suspended, every text to ${service.numbers.join(", ")} is bounced back instead of delivered.`}
+      description={`While ${service.name} is suspended, every text to ${service.numbers.join(", ")} is not delivered.`}
       confirmLabel="Suspend"
       pendingLabel="Suspending…"
       confirmDisabled={!valid}
@@ -510,12 +482,10 @@ const textColumns: GridColDef<EmergencyText>[] = [
 ];
 
 function Records() {
-  const { showSnackbar } = useSnackbar();
   const [service, setService] = useState("");
   const [outcome, setOutcome] = useState("");
   const [from, setFrom] = useState("");
   const [range, setRange] = useState<TimeRangeValue>(EMPTY_TIME_RANGE);
-  const [exporting, setExporting] = useState(false);
 
   const services = useQuery({
     queryKey: ["emergency", "services"],
@@ -543,23 +513,6 @@ function Records() {
   });
 
   const rows = texts.data?.pages.flatMap((p) => p.items) ?? [];
-
-  const download = async () => {
-    setExporting(true);
-    try {
-      const blob = await exportEmergencyTexts(filter);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "emergency_texts.csv";
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      showSnackbar(`Failed to export: ${errorMessage(error)}`, "error");
-    } finally {
-      setExporting(false);
-    }
-  };
 
   return (
     <>
@@ -613,15 +566,6 @@ function Records() {
           helperText={fromValid ? undefined : "An E.164 number."}
           placeholder="+15551230001"
         />
-        <Button
-          variant="outlined"
-          startIcon={<DownloadIcon />}
-          onClick={() => void download()}
-          disabled={exporting}
-          sx={{ ml: { sm: "auto" } }}
-        >
-          {exporting ? "Exporting…" : "Export CSV"}
-        </Button>
       </Stack>
       <QueryAlert query={texts} subject="emergency text records" />
       <DataGrid<EmergencyText>

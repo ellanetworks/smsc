@@ -8,6 +8,8 @@ Paths under `/api/v1/users/me` act on the user of the token. The others require 
 
 ## Get My User
 
+This path returns the user making the request.
+
 | Method | Path                |
 | ------ | ------------------- |
 | GET    | `/api/v1/users/me`  |
@@ -52,6 +54,8 @@ This path ends the user's other sessions. It requires an access token.
 | `password`         | string | Yes      | New password, 8 to 72 bytes. |
 
 ## List Users
+
+This path returns every user.
 
 | Method | Path            |
 | ------ | --------------- |
@@ -107,6 +111,8 @@ At most 50 users.
 | `role_id`  | int    | Yes      | `1` to `4`. See [roles](index.md#roles). |
 
 ## Get a User
+
+This path returns one user.
 
 | Method | Path                      |
 | ------ | ------------------------- |
@@ -201,6 +207,8 @@ This path returns the token, the only time it is shown. At most 12 per user. Req
 
 ## List API Tokens
 
+These paths return the API tokens of the user making the request, or of another user.
+
 | Method | Path                                    |
 | ------ | --------------------------------------- |
 | GET    | `/api/v1/users/me/api-tokens`           |
@@ -245,6 +253,8 @@ This path returns the token, the only time it is shown. At most 12 per user. Req
 ```
 
 ## Delete an API Token
+
+These paths delete an API token of the user making the request, or of another user.
 
 | Method | Path                                         |
 | ------ | -------------------------------------------- |

@@ -127,6 +127,7 @@ type Notification struct {
 	Ack                  bool
 	EmergencyServiceID   int64
 	ESMEPosition         int
+	ExpiresAt            time.Time
 }
 
 const notificationColumns = `n.id, s.esme_id, n.type, n.attempts, n.tp_status, s.source_npi,

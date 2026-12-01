@@ -6,8 +6,6 @@ description: RESTful API reference for managing how long Ella SMSC keeps message
 
 The retention sets how long the SMSC keeps a message once it has its final status: `delivered`, `failed`, `expired` or `replaced`. The SMSC then deletes it, with its status reports and delivery attempts, within the hour. It keeps a message until its status reports, too, have had their final status for that long.
 
-The emergency records retention sets how long the SMSC keeps the record of an [emergency text](../emergency_texts.md#records) after it was received, whatever the message retention.
-
 ## Get the Retention
 
 This path returns the retention.

@@ -86,6 +86,8 @@ This path returns the Diameter identity of the SMSC, its peers, and its routes.
 
 ## List Peers
 
+This path returns every Diameter peer.
+
 | Method | Path                     |
 | ------ | ------------------------ |
 | GET    | `/api/v1/diameter/peers` |
@@ -118,6 +120,8 @@ This path returns the Diameter identity of the SMSC, its peers, and its routes.
 
 ## Create a Peer
 
+This path creates a Diameter peer.
+
 | Method | Path                     |
 | ------ | ------------------------ |
 | POST   | `/api/v1/diameter/peers` |
@@ -148,15 +152,9 @@ This path returns the Diameter identity of the SMSC, its peers, and its routes.
 }
 ```
 
-### Response Codes
-
-| Code  | Description |
-| ----- | ----------- |
-| `201` | The peer, with its `id`. |
-| `400` | Invalid peer. |
-| `409` | `host` is another peer's or the SMSC's, or two peers without a `host` share an address or a host name. |
-
 ## Get a Peer
+
+This path returns one Diameter peer.
 
 | Method | Path                          |
 | ------ | ----------------------------- |
@@ -185,6 +183,8 @@ The request body is that of [Create a Peer](#create-a-peer). A change of `host`,
 | PUT    | `/api/v1/diameter/peers/{id}` |
 
 ## Delete a Peer
+
+This path deletes a Diameter peer.
 
 | Method | Path                          |
 | ------ | ----------------------------- |
