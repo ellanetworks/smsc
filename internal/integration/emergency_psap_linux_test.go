@@ -35,6 +35,7 @@ type psap struct {
 	t         *testing.T
 	container string
 	base      string
+	token     string
 }
 
 func startPSAP(t *testing.T, image string) *psap {
@@ -76,6 +77,13 @@ func startPSAP(t *testing.T, image string) *psap {
 
 	eventually(t, "Ella PSAP to be ready", func() error { return p.do(http.MethodGet, "/readyz", nil, nil) })
 
+	var session struct {
+		Token string `json:"token"`
+	}
+
+	p.must(http.MethodPost, "/init", map[string]string{"email": "admin@example.com", "password": "correct horse"}, &session)
+	p.token = session.Token
+
 	return p
 }
 
@@ -97,6 +105,10 @@ func (p *psap) do(method, path string, body, out any) error {
 	}
 
 	req.Header.Set("Content-Type", "application/json")
+
+	if p.token != "" {
+		req.Header.Set("Authorization", "Bearer "+p.token)
+	}
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
