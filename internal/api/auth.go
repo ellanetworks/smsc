@@ -100,6 +100,10 @@ const (
 	PermReadCluster        Permission = "cluster:read"
 	PermManageCluster      Permission = "cluster:manage"
 	PermManageEncryption   Permission = "encryption:manage"
+	PermReadEmergency      Permission = "emergency:read"
+	PermUpdateEmergency    Permission = "emergency:update"
+	PermSuspendEmergency   Permission = "emergency:suspend"
+	PermReadEmergencyTexts Permission = "emergency:records"
 )
 
 var permissions = map[db.Role][]Permission{
@@ -107,16 +111,18 @@ var permissions = map[db.Role][]Permission{
 		PermCreateMessage, PermReadMessage, PermReadMessageContent, PermReadDiameter, PermReadOperator, PermUpdateOperator,
 		PermReadDelivery, PermUpdateDelivery, PermReadRetention, PermUpdateRetention, PermSelf, PermManageUsers,
 		PermReadProfiles, PermUpdateDiameter, PermReadESME, PermUpdateESME, PermReadOIDC, PermUpdateOIDC, PermBackup,
-		PermReadCluster, PermManageCluster, PermManageEncryption,
+		PermReadCluster, PermManageCluster, PermManageEncryption, PermReadEmergency, PermUpdateEmergency,
+		PermSuspendEmergency, PermReadEmergencyTexts,
 	},
 	db.RoleReadOnly: {
 		PermReadMessage, PermReadDiameter, PermReadOperator, PermReadDelivery, PermReadRetention, PermSelf, PermReadESME,
-		PermReadCluster,
+		PermReadCluster, PermReadEmergency,
 	},
 	db.RoleNetworkManager: {
 		PermCreateMessage, PermReadMessage, PermReadMessageContent, PermReadDiameter, PermReadOperator, PermUpdateOperator,
 		PermReadDelivery, PermUpdateDelivery, PermReadRetention, PermUpdateRetention, PermSelf, PermUpdateDiameter,
-		PermReadESME, PermReadCluster,
+		PermReadESME, PermReadCluster, PermReadEmergency, PermUpdateEmergency, PermSuspendEmergency,
+		PermReadEmergencyTexts,
 	},
 	db.RoleSubmitter: {PermCreateMessage, PermReadMessage, PermReadMessageContent, PermSelf},
 }

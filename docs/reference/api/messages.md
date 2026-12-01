@@ -32,12 +32,6 @@ This path submits a text message, or a binary message, to a phone. It returns on
 
 A message from the API never asks for status reports.
 
-### Response Codes
-
-| Code  | Description |
-| ----- | ----------- |
-| `400` | A field is missing or invalid, both or neither of `text` and `binary`, the text needs more than 255 parts, or the binary user data is over 140 octets. |
-
 ### Sample Request
 
 ```json
@@ -244,12 +238,6 @@ This path returns a specific message. For a Submitter, a message it did not send
 | ---- | ---- | ----------- |
 | `id` | int  | Message identifier. |
 
-### Response Codes
-
-| Code  | Description |
-| ----- | ----------- |
-| `404` | No message has this identifier. |
-
 ### Sample Response
 
 ```json
@@ -312,12 +300,6 @@ This path returns the content of a message, and logs an audit event `read_messag
 | `deliver_reports[].data_coding_scheme` | int | TP-DCS, when present. |
 | `deliver_reports[].user_data_header` | string | TP-UDH in hexadecimal, when present. |
 | `deliver_reports[].user_data` | string | TP-UD after the header, in hexadecimal, when present. |
-
-### Response Codes
-
-| Code  | Description |
-| ----- | ----------- |
-| `404` | No message has this identifier. |
 
 ### Sample Response
 
@@ -392,12 +374,6 @@ This path returns the routing and delivery attempts of a message, oldest first. 
 | `absent_user_diagnostics` | object | Why the phone is unreachable, by node: `mme`, `msc`, `sgsn`, `ip_sm_gw`, `smsf_3gpp`, `smsf_non_3gpp`. |
 
 A value the SMSC did not observe is absent.
-
-### Response Codes
-
-| Code  | Description |
-| ----- | ----------- |
-| `404` | No message has this identifier. |
 
 ### Sample Response
 

@@ -21,6 +21,14 @@ const (
 	claimLease      = 2 * time.Minute
 )
 
+// SMPP 3.4 section 5.2.14
+const emergencyPriority = 3
+
+const (
+	emergencyRetries         = 3
+	emergencyResponseTimeout = 5 * time.Second
+)
+
 func (s *Service) NotificationsQueued() {
 	s.init()
 	s.wakeDispatcher()
@@ -202,12 +210,20 @@ func (s *Service) release(sess *Session) {
 }
 
 // SMPP 3.4 section 4.6.2
-// SMPP 3.4 section 7.1
+// SMPP 3.4 section 7.2
 func (s *Service) send(ctx context.Context, sess *Session, n db.Notification) {
 	log := s.Logger.With(slog.String("system_id", sess.ESME.SystemID), slog.Int64("message_id", n.Message.ID),
 		slog.String("type", string(n.Type)))
 
 	d, err := deliverSM(n)
+	if n.EmergencyServiceID != 0 && (errors.Is(err, errNoUserData) || errors.Is(err, errUndecodable)) {
+		log.WarnContext(ctx, "failed to make a deliver_sm of an emergency text; it goes to the next ESME",
+			slog.Any("error", err))
+		s.failover(ctx, log, n)
+
+		return
+	}
+
 	if errors.Is(err, errNoUserData) {
 		s.close(ctx, log, n, db.NotificationNoUserData)
 		return
@@ -232,8 +248,23 @@ func (s *Service) send(ctx context.Context, sess *Session, n db.Notification) {
 	s.mu.Unlock()
 
 	ctx, span := s.startSpan(ctx, trace.SpanKindClient, smpp.CmdDeliverSM, sess, tracing.Links(n.Message.TraceParent)...)
+	deliverCtx := ctx
+
+	if n.EmergencyServiceID != 0 {
+		wait := min(emergencyResponseTimeout, n.ExpiresAt.Sub(s.Now()))
+		if wait <= 0 {
+			span.End()
+			return
+		}
+
+		var cancel context.CancelFunc
+
+		deliverCtx, cancel = context.WithTimeout(ctx, wait)
+		defer cancel()
+	}
+
 	started := s.Now()
-	status, err := conn.Deliver(ctx, d)
+	status, err := conn.Deliver(deliverCtx, d)
 	elapsed := s.Now().Sub(started)
 	result := deliverOutcome(status, err)
 	s.Metrics.deliverAttempt(n.Type, result, elapsed)
@@ -249,15 +280,37 @@ func (s *Service) send(ctx context.Context, sess *Session, n db.Notification) {
 		s.mu.Unlock()
 
 		s.giveBack(ctx, n)
-	case deliverTimeout, deliverCanceled, deliverNack, deliverError:
+	case deliverTimeout:
+		log.DebugContext(ctx, "deliver_sm unanswered", slog.Any("error", err))
+
+		if n.EmergencyServiceID != 0 {
+			s.failover(ctx, log, n)
+			return
+		}
+
+		s.retry(ctx, log, n)
+	case deliverCanceled, deliverNack, deliverError:
 		log.DebugContext(ctx, "deliver_sm failed", slog.Any("error", err))
 		s.retry(ctx, log, n)
 	case deliverAcknowledged:
 		s.close(ctx, log, n, db.NotificationAcknowledged)
 	case deliverRejected:
 		log.InfoContext(ctx, "deliver_sm rejected", slog.String("status", status.String()))
+
+		if n.EmergencyServiceID != 0 {
+			s.failover(ctx, log, n)
+			return
+		}
+
 		s.close(ctx, log, n, db.NotificationRejected)
 	default:
+		if n.EmergencyServiceID != 0 && !temporaryRefusal(status) {
+			log.InfoContext(ctx, "deliver_sm of an emergency text refused", slog.String("status", status.String()))
+			s.failover(ctx, log, n)
+
+			return
+		}
+
 		log.DebugContext(ctx, "deliver_sm refused for now", slog.String("status", status.String()))
 		s.retry(ctx, log, n)
 	}
@@ -307,11 +360,81 @@ func (s *Service) close(ctx context.Context, log *slog.Logger, n db.Notification
 		return
 	}
 
+	if n.EmergencyServiceID != 0 && result == db.NotificationAcknowledged {
+		log.InfoContext(ctx, "emergency text closed", slog.String("outcome", string(db.EmergencyDelivered)))
+	}
+
 	s.Metrics.notified(n.Type, result, 1)
+}
+
+// SMPP 5.0 section 4.7.6
+func temporaryRefusal(status smpp.CommandStatus) bool {
+	return status == smpp.StatusThrottled || status == smpp.StatusXTAppn || status == smpp.StatusSysErr
+}
+
+func (s *Service) failover(ctx context.Context, log *slog.Logger, n db.Notification) {
+	r, err := s.Store.FailoverEmergency(ctx, n.ID, n.ESMEPosition, s.Now())
+	if err != nil {
+		log.ErrorContext(ctx, "failed to move an emergency text to its next ESME", slog.Any("error", err))
+		return
+	}
+
+	if r.FailedOver {
+		log.WarnContext(ctx, "an emergency text goes to the next ESME of its service", slog.String("service", r.Service))
+	}
+
+	if r.Outcome != "" {
+		logEmergencyOutcome(ctx, s.Logger, r)
+	}
+}
+
+func logEmergencyOutcome(ctx context.Context, log *slog.Logger, r db.EmergencyResult) {
+	log.InfoContext(ctx, "emergency text closed", slog.Int64("message_id", r.MessageID), slog.String("service", r.Service),
+		slog.String("outcome", string(r.Outcome)),
+		slog.String("reason", string(r.Reason)))
+}
+
+func (s *Service) SweepEmergencies(ctx context.Context) {
+	s.init()
+
+	results, err := s.Store.SweepEmergencies(ctx, s.Now())
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Logger.ErrorContext(ctx, "failed to check emergency texts against their deadline and ESMEs",
+				slog.Any("error", err))
+		}
+
+		return
+	}
+
+	for _, r := range results {
+		if r.FailedOver {
+			s.Logger.WarnContext(ctx, "an emergency text goes to the next ESME of its service: its ESME is not bound",
+				slog.Int64("message_id", r.MessageID), slog.String("service", r.Service))
+		}
+
+		if r.Outcome != "" {
+			logEmergencyOutcome(ctx, s.Logger, r)
+		}
+	}
 }
 
 func (s *Service) retry(ctx context.Context, log *slog.Logger, n db.Notification) {
 	var err error
+
+	if n.EmergencyServiceID != 0 {
+		if n.Attempts+1 >= emergencyRetries {
+			s.failover(ctx, log, n)
+			return
+		}
+
+		err = s.Store.RetryMODelivery(ctx, n.ID, s.Now().Add(time.Second<<n.Attempts), s.Node)
+		if err != nil {
+			log.ErrorContext(ctx, "failed to schedule an emergency text again", slog.Any("error", err))
+		}
+
+		return
+	}
 
 	if n.Type == db.NotificationMO {
 		err = s.Store.RetryMODelivery(ctx, n.ID, s.Now().Add(retryDelay(n.Attempts)), s.Node)

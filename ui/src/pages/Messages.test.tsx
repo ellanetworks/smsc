@@ -541,15 +541,24 @@ describe("Messages retention", () => {
     const line = screen.getByTestId("delivery-settings");
     await waitFor(() => expect(line).toHaveTextContent("Retention: 30 days"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit retention" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "edit message retention" }),
+    );
     const days = screen.getByRole("spinbutton", { name: "Days" });
     fireEvent.change(days, { target: { value: "0" } });
+    expect(screen.getByText("Minimum retention is 1 day")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
+
+    fireEvent.change(days, { target: { value: "3651" } });
     expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
 
     fireEvent.change(days, { target: { value: "1" } });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Reducing retention from 30 to 1 days will permanently delete finished messages older than 1 day.",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
 
-    await waitFor(() => expect(line).toHaveTextContent("Retention: 1 day"));
+    await waitFor(() => expect(line).toHaveTextContent("Retention: 1 days"));
     expect(bodies).toEqual([{ days: 1 }]);
   });
 });

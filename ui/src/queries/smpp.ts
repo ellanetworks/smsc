@@ -15,6 +15,7 @@ export interface ESME {
   routes: string[];
   created_at: string;
   sessions: SMPPSession[];
+  emergency_services?: string[];
 }
 
 export interface ESMEUpdate {

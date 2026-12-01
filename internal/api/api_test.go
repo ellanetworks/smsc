@@ -77,6 +77,7 @@ func testConfig(t *testing.T, store *db.DB) api.Config {
 		Notify:        func() {},
 		Auth:          store,
 		ESMEs:         store,
+		Emergency:     store,
 		OIDC:          testOIDC(t, store),
 		JWTSecret:     func() []byte { return testJWTSecret },
 		OIDCCookieKey: func() []byte { return []byte("fedcba9876543210fedcba9876543210") },

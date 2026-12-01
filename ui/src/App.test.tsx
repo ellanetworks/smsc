@@ -102,6 +102,7 @@ describe("App", () => {
       ["Operator", "/operator"],
       ["Diameter", "/diameter"],
       ["SMPP", "/smpp"],
+      ["Emergency", "/emergency"],
       ["Messages", "/messages"],
       ["Users", "/users"],
       ["Single Sign-On", "/single-sign-on"],
@@ -224,6 +225,7 @@ describe("App", () => {
       "Operator",
       "Diameter",
       "SMPP",
+      "Emergency",
       "Messages",
       "Cluster",
     ]);

@@ -433,6 +433,7 @@ func (s *Server) finish(ctx, base context.Context, addresses []netip.Addr, smppT
 		Submitter:      submitter,
 		Notify:         deliverer.Notify,
 		ESMEs:          database,
+		Emergency:      database,
 		OIDC:           oidcLive,
 		Backups:        node,
 		Cluster:        node,
@@ -503,6 +504,7 @@ func (s *Server) finish(ctx, base context.Context, addresses []netip.Addr, smppT
 
 		wg.Go(func() { cleanSessions(ctx, database, s.Logger) })
 		wg.Go(func() { expireNotifications(ctx, esmes) })
+		wg.Go(func() { sweepEmergencies(ctx, esmes) })
 		wg.Go(func() { dropLostSMPPSessions(ctx, node, database, s.Logger) })
 
 		wg.Wait()

@@ -5,6 +5,7 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
+  DialogContentText,
   DialogTitle,
   Stack,
 } from "@mui/material";
@@ -22,6 +23,8 @@ interface EditDialogProps {
   pendingLabel?: string;
   failure?: string;
   notice?: ReactNode;
+  description?: ReactNode;
+  fullWidth?: boolean;
 }
 
 export default function EditDialog({
@@ -36,6 +39,8 @@ export default function EditDialog({
   pendingLabel = "Updating…",
   failure = "Could not update",
   notice,
+  description,
+  fullWidth = true,
 }: EditDialogProps) {
   const content = useRef<HTMLDivElement>(null);
 
@@ -53,12 +58,15 @@ export default function EditDialog({
     <Dialog
       open
       onClose={onClose}
-      fullWidth
+      fullWidth={fullWidth}
       maxWidth="sm"
       slotProps={{ paper: { component: "form", onSubmit: submit } }}
     >
       <DialogTitle>{title}</DialogTitle>
       <DialogContent dividers ref={content}>
+        {description && (
+          <DialogContentText sx={{ mb: 2 }}>{description}</DialogContentText>
+        )}
         <Stack spacing={2}>
           <DialogError error={error} prefix={failure} />
           {children}

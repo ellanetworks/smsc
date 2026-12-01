@@ -32,6 +32,14 @@ const idle = {
   routes: [],
   created_at: "2026-09-30T12:00:00.000Z",
   sessions: [],
+  emergency_services: [],
+};
+
+const tcc = {
+  ...idle,
+  system_id: "tcc",
+  user: "tcc@example.com",
+  emergency_services: ["text-to-911"],
 };
 
 type Call = { method: string; path: string; body?: unknown };
@@ -139,6 +147,7 @@ describe("SMPP", () => {
       "User",
       "Allowed Networks",
       "Routes",
+      "Emergency",
       "Sessions",
       "Actions",
     ]);
@@ -147,6 +156,7 @@ describe("SMPP", () => {
       "ota@example.com",
       "10.1.0.0/242001:db8::/32",
       "40004001",
+      "—",
       "2 of 4 boundTransceiver from 10.1.0.5:40000Receiver from 10.1.0.6:40001",
       "",
     ]);
@@ -155,9 +165,22 @@ describe("SMPP", () => {
       "bulk@example.com",
       "None: may not bind",
       "—",
+      "—",
       "None",
       "",
     ]);
+  });
+
+  it("marks the targets of emergency services and keeps them", async () => {
+    serve(() => json(200, { result: { items: [ota, tcc] } }));
+
+    renderWithClient(<SMPP />);
+
+    await screen.findByRole("heading", { level: 1, name: "SMPP (2)" });
+    await within(grid()).findByText("tcc");
+    expect(rowCells("tcc")[4]).toBe("text-to-911");
+    expect(screen.getByRole("button", { name: "Delete tcc" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Delete ota1" })).toBeEnabled();
   });
 
   it("shows an empty table without ESMEs", async () => {

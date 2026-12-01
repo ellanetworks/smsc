@@ -38,7 +38,10 @@ const outcomeColor = (outcome: string): ChipProps["color"] => {
       return "warning";
     case "delegated_to_esme":
     case "esme_acknowledged":
+    case "delegated_to_emergency_esme":
       return "info";
+    case "emergency_failover":
+      return "warning";
     default:
       return "error";
   }
@@ -56,6 +59,12 @@ const outcomeLabels: Record<string, string> = {
   esme_expired: "Validity period expired",
   esme_deleted: "ESME deleted",
   esme_undecodable: "Not convertible to SMPP",
+  delegated_to_emergency_esme: "Queued for the emergency ESME",
+  emergency_failover: "Moved to the next emergency ESME",
+  emergency_no_esme: "No emergency ESME",
+  emergency_suspended: "Emergency service suspended",
+  emergency_refused: "Refused by every emergency ESME",
+  emergency_timeout: "No emergency ESME in time",
 };
 
 export function OutcomeChip({ outcome }: { outcome: string }) {

@@ -19,7 +19,7 @@ Ella SMSC implements the 3GPP SMSC of TS 23.040, with the S6c, SGd and Gdd Diame
 
 ### S6c (TS 29.338)
 
-- **Send-Routing-Info-for-SM**, sent: the serving nodes of the recipient, for a short message or a status report.
+- **Send-Routing-Info-for-SM**, sent: the serving nodes of the recipient, for a short message or a status report. SM-RP-PRI is set for the bounce-back of an [emergency text](../explanation/emergency_texts.md) and for a message from an ESME of an emergency service (§5.3.3.4).
 - **Report-SM-Delivery-Status**, sent: the outcome of a delivery, which sets or clears the HSS's message waiting data.
 - **Alert-Service-Centre**, received: the recipient, or the Alert MSISDN of its subscription, can be reached again.
 
@@ -43,6 +43,10 @@ Ella SMSC implements the 3GPP SMSC of TS 23.040, with the S6c, SGd and Gdd Diame
 - **(U)SIM data download error.** A message whose SMS-DELIVER-REPORT has the TP-Failure-Cause `usim_data_download_error` fails without another attempt.
 - **SC time stamps.** Distinct for the messages to a phone.
 - **Numbering.** International, national and unknown types of number, converted to international with the operator's numbering plan.
+
+### Emergency texts (TS 22.101)
+
+- **Short messages to an emergency number (§10.11).** Relayed to the [emergency service](../explanation/emergency_texts.md) of that number over SMPP, and its replies routed back to the sender.
 
 ## Not supported
 

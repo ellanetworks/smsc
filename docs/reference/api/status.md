@@ -102,13 +102,6 @@ This path returns whether the node is ready to receive traffic.
 | `checks[].ok`     | boolean | Whether it passes. |
 | `checks[].detail` | string  | Why it fails. Empty when it passes. |
 
-### Response Codes
-
-| Code  | Description |
-| ----- | ----------- |
-| `200` | Every check passes. |
-| `503` | A check fails. |
-
 ### Sample Response
 
 ```json

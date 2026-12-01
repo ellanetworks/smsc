@@ -8,7 +8,15 @@ import (
 
 var ErrUpgradePending = fmt.Errorf("%w: the cluster has not been upgraded to support this yet", ErrBusy)
 
-var minSchema = map[CommandType]int{}
+var minSchema = map[CommandType]int{
+	cmdCreateEmergencyService:  emergencySchema,
+	cmdUpdateEmergencyService:  emergencySchema,
+	cmdDeleteEmergencyService:  emergencySchema,
+	cmdSuspendEmergencyService: emergencySchema,
+	cmdFailoverEmergency:       emergencySchema,
+	cmdSweepEmergencies:        emergencySchema,
+	cmdPurgeEmergencyTexts:     emergencySchema,
+}
 
 func commandSchema(t CommandType) int {
 	if s, ok := minSchema[t]; ok {

@@ -126,6 +126,10 @@ func (m mapping) request(sm *smpp.Message) (submission.Request, *rejection) {
 		return r, rej
 	}
 
+	if sm.PriorityFlag > maxPriorityFlag {
+		return r, reject(smpp.StatusInvPrtFlg, "priority_flag "+strconv.Itoa(int(sm.PriorityFlag))+" is reserved")
+	}
+
 	if sm.ReplaceIfPresentFlag == 1 {
 		return r, reject(smpp.StatusInvSubRep, "replace_if_present_flag 1 is not supported; use a replace type TP-PID")
 	}
@@ -504,7 +508,7 @@ func submissionStatus(err error) smpp.CommandStatus {
 	switch {
 	case errors.Is(err, submission.ErrUserDataTooLong):
 		return smpp.StatusInvMsgLen
-	case errors.Is(err, db.ErrNoRoute):
+	case errors.Is(err, db.ErrNoRoute), errors.Is(err, db.ErrEmergencyNumber):
 		return smpp.StatusInvDstAdr
 	case errors.Is(err, db.ErrBusy):
 		return smpp.StatusThrottled

@@ -520,3 +520,34 @@ func TestMOForwardReportsTheMessageItReplaces(t *testing.T) {
 		t.Fatalf("stored = %+v", store.stored)
 	}
 }
+
+type emergencyStore struct {
+	fakeStore
+	numbers []string
+	aml     []bool
+}
+
+func (s *emergencyStore) IsEmergencyNumber(_ context.Context, number string, aml bool) (bool, error) {
+	s.numbers = append(s.numbers, number)
+	s.aml = append(s.aml, aml)
+
+	return number == "911", nil
+}
+
+func TestMOForwardToAnEmergencyNumberWithAHash(t *testing.T) {
+	store := &emergencyStore{}
+	h := newTestHandler(&store.fakeStore)
+	h.Store = store
+
+	ans := h.ServeDiameter(context.Background(), nil, ofrWithSubmit(t, "01"+"00"+"0681"+"19b122"+"00"+"00"+"04e8329b0e"))
+	assertCommon(t, ans)
+
+	if len(store.numbers) != 1 || store.numbers[0] != "911" || store.aml[0] {
+		t.Fatalf("emergency number checks = %q, AML %v; want 911, not AML", store.numbers, store.aml)
+	}
+
+	if len(store.stored) != 1 || store.stored[0].MSISDN != "911" ||
+		store.stored[0].Recipient != (db.Address{Digits: "911#22", NumberingPlan: 1}) {
+		t.Fatalf("stored = %+v", store.stored)
+	}
+}

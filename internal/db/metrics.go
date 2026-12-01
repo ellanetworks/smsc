@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -10,11 +11,15 @@ import (
 )
 
 type metrics struct {
-	duration      prometheus.Histogram
-	errors        prometheus.Counter
-	completed     *prometheus.CounterVec
-	purged        prometheus.Counter
-	undecryptable prometheus.Counter
+	duration       prometheus.Histogram
+	errors         prometheus.Counter
+	completed      *prometheus.CounterVec
+	purged         prometheus.Counter
+	undecryptable  prometheus.Counter
+	emergencyTexts *prometheus.CounterVec
+	bounceBacks    *prometheus.CounterVec
+	failovers      *prometheus.CounterVec
+	acknowledged   *prometheus.HistogramVec
 }
 
 var finalStatuses = map[MessageKind][]MessageStatus{
@@ -25,6 +30,23 @@ var finalStatuses = map[MessageKind][]MessageStatus{
 func newMetrics() metrics {
 	return metrics{
 		completed: newCompleted(),
+		emergencyTexts: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "ellasmsc_emergency_texts_total",
+			Help: "Emergency texts that reached an outcome, by service and outcome (delivered, bounced, failed).",
+		}, []string{"service", "outcome"}),
+		bounceBacks: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "ellasmsc_emergency_bounce_backs_total",
+			Help: "Emergency texts that could not be routed, by service and reason (no_esme, suspended, refused, timeout).",
+		}, []string{"service", "reason"}),
+		failovers: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "ellasmsc_emergency_failovers_total",
+			Help: "Emergency texts moved to the next ESME of their service.",
+		}, []string{"service"}),
+		acknowledged: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "ellasmsc_emergency_text_ack_duration_seconds",
+			Help:    "Time from the intake of an emergency text to its acknowledgement by an ESME.",
+			Buckets: []float64{.05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60, 300},
+		}, []string{"service"}),
 		undecryptable: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "ellasmsc_encryption_undecryptable_reads_total",
 			Help: "Reads of stored message content that failed decryption for good. The content is left out.",
@@ -98,7 +120,8 @@ func (d *DB) observe(err *error) func() {
 
 func failed(err error) bool {
 	return err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrDuplicate) &&
-		!errors.Is(err, ErrAlreadyExists) && !errors.Is(err, ErrNoRoute) && !errors.Is(err, ErrRouteOverlap)
+		!errors.Is(err, ErrAlreadyExists) && !errors.Is(err, ErrNoRoute) && !errors.Is(err, ErrRouteOverlap) &&
+		!errors.Is(err, ErrEmergencyNumber) && !errors.Is(err, ErrInUse)
 }
 
 func (d *DB) Collectors() []prometheus.Collector {
@@ -108,7 +131,76 @@ func (d *DB) Collectors() []prometheus.Collector {
 		d.metrics.completed,
 		d.metrics.purged,
 		d.metrics.undecryptable,
+		d.metrics.emergencyTexts,
+		d.metrics.bounceBacks,
+		d.metrics.failovers,
+		d.metrics.acknowledged,
+		emergencyCollector{d: d},
 	}
+}
+
+func (m metrics) emergency(r EmergencyResult) {
+	if r.Service == "" {
+		return
+	}
+
+	if r.FailedOver {
+		m.failovers.WithLabelValues(r.Service).Inc()
+	}
+
+	if r.Outcome == "" {
+		return
+	}
+
+	m.emergencyTexts.WithLabelValues(r.Service, string(r.Outcome)).Inc()
+
+	if r.Reason != "" {
+		m.bounceBacks.WithLabelValues(r.Service, string(r.Reason)).Inc()
+	}
+
+	if r.Outcome == EmergencyDelivered {
+		m.acknowledged.WithLabelValues(r.Service).Observe(r.Acknowledged.Seconds())
+	}
+}
+
+var (
+	emergencyAvailableDesc = prometheus.NewDesc("ellasmsc_emergency_service_available",
+		"1 when the emergency service is not suspended and at least one of its ESMEs is bound as a receiver on a node.",
+		[]string{"service"}, nil)
+	emergencySuspendedDesc = prometheus.NewDesc("ellasmsc_emergency_service_suspended",
+		"1 when the emergency service is suspended.", []string{"service"}, nil)
+)
+
+type emergencyCollector struct {
+	d *DB
+}
+
+func (c emergencyCollector) Describe(ch chan<- *prometheus.Desc) {
+	for _, d := range []*prometheus.Desc{emergencyAvailableDesc, emergencySuspendedDesc} {
+		ch <- d
+	}
+}
+
+func (c emergencyCollector) Collect(ch chan<- prometheus.Metric) {
+	services, err := c.d.EmergencyAvailability(context.Background())
+	if err != nil {
+		ch <- prometheus.NewInvalidMetric(emergencyAvailableDesc, err)
+		return
+	}
+
+	for _, s := range services {
+		for desc, v := range map[*prometheus.Desc]bool{emergencyAvailableDesc: s.Available, emergencySuspendedDesc: s.Suspended} {
+			ch <- prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, boolValue(v), s.Name)
+		}
+	}
+}
+
+func boolValue(b bool) float64 {
+	if b {
+		return 1
+	}
+
+	return 0
 }
 
 var storageDesc = prometheus.NewDesc(

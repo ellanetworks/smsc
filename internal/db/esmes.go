@@ -88,7 +88,7 @@ func applyCreateESME(a *applyCtx, e ESME) (int64, error) {
 		return 0, err
 	}
 
-	if err := insertRoutes(a.ctx, a.tx, id, e.Routes); err != nil {
+	if err := insertRoutes(a, id, e.Routes); err != nil {
 		return 0, err
 	}
 
@@ -141,7 +141,7 @@ func applyUpdateESME(a *applyCtx, e ESME) (struct{}, error) {
 		return struct{}{}, err
 	}
 
-	if err := insertRoutes(ctx, tx, e.ID, e.Routes); err != nil {
+	if err := insertRoutes(a, e.ID, e.Routes); err != nil {
 		return struct{}{}, err
 	}
 
@@ -214,6 +214,17 @@ func (d *DB) DeleteESME(ctx context.Context, id int64) (err error) {
 }
 
 func applyDeleteESME(a *applyCtx, id int64) (failedDelegations, error) {
+	if a.schema >= emergencySchema {
+		listed, err := isEmergencyESME(a, id)
+		if err != nil {
+			return failedDelegations{}, err
+		}
+
+		if listed {
+			return failedDelegations{}, fmt.Errorf("%w: the ESME is an ESME of an emergency service", ErrInUse)
+		}
+	}
+
 	failed, err := failDeliveriesOfESME(a, id)
 	if err != nil {
 		return failedDelegations{}, err

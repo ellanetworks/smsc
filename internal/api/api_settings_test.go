@@ -214,7 +214,7 @@ func TestSettingsChangesAreAudited(t *testing.T) {
 
 	got := a.auditEvents(t, "update_retention")
 	if len(got) != 1 || !strings.HasPrefix(got[0], testAdmin+`: Retention settings changed from {"days":`) ||
-		!strings.HasSuffix(got[0], ` to {"days":1}`) {
+		!strings.HasSuffix(got[0], ` to {"days":1,"emergency_records_days":730}`) {
 		t.Fatalf("update_retention events = %q", got)
 	}
 
@@ -223,7 +223,7 @@ func TestSettingsChangesAreAudited(t *testing.T) {
 	}
 
 	if got := a.auditEvents(t, "update_retention"); len(got) != 2 ||
-		got[1] != testAdmin+`: Retention settings saved unchanged: {"days":1}` {
+		got[1] != testAdmin+`: Retention settings saved unchanged: {"days":1,"emergency_records_days":730}` {
 		t.Fatalf("update_retention events = %q", got)
 	}
 }

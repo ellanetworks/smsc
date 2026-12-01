@@ -26,6 +26,8 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 )
 
+var priorityRetryIntervals = []time.Duration{10 * time.Second, 30 * time.Second}
+
 const (
 	errorBackoff   = time.Second
 	persistBackoff = 50 * time.Millisecond
@@ -636,7 +638,7 @@ func (d *Deliverer) settle(stop context.Context, m db.Message, r result, l *leas
 		return d.complete(stop, m, db.StatusFailed, r, now, f, settledClaim)
 	}
 
-	at := now.Add(intervals[min(m.Retries, len(intervals)-1)])
+	at := now.Add(retryInterval(intervals, m))
 
 	var since time.Time
 	if l != nil {
@@ -661,6 +663,18 @@ func (d *Deliverer) settle(stop context.Context, m db.Message, r result, l *leas
 	settled(ctx, outcomeRetry)
 
 	return nil
+}
+
+func retryInterval(intervals []time.Duration, m db.Message) time.Duration {
+	if m.Priority {
+		if m.Retries < len(priorityRetryIntervals) {
+			return priorityRetryIntervals[m.Retries]
+		}
+
+		return intervals[min(m.Retries-len(priorityRetryIntervals), len(intervals)-1)]
+	}
+
+	return intervals[min(m.Retries, len(intervals)-1)]
 }
 
 func (d *Deliverer) complete(stop context.Context, m db.Message, status db.MessageStatus, r result, at time.Time,
@@ -898,6 +912,7 @@ func (d *Deliverer) routingRequest(ctx context.Context, log *slog.Logger, m db.M
 		MTI:           s6c.SMRPMTIDeliver,
 		SMEA:          d.originatingSME(ctx, log, m),
 		SingleAttempt: m.SingleShot,
+		Priority:      m.Priority,
 	}
 
 	if m.Kind == db.KindStatusReport {

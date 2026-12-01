@@ -418,7 +418,67 @@ var migrations = []string{
 		upgrade BLOB CHECK (upgrade IS NULL OR length(upgrade) > 0),
 		created_at INTEGER NOT NULL
 	);`,
+	`CREATE TABLE emergency_services (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 63),
+		aml INTEGER NOT NULL CHECK (aml IN (0, 1)),
+		bounce_back_text TEXT NOT NULL,
+		suspended_at INTEGER,
+		suspended_by TEXT NOT NULL DEFAULT '',
+		suspend_reason TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL
+	);
+	CREATE TABLE emergency_numbers (
+		number TEXT NOT NULL CHECK (length(number) BETWEEN 1 AND 20 AND number NOT GLOB '*[^0-9]*'),
+		aml INTEGER NOT NULL CHECK (aml IN (0, 1)),
+		service_id INTEGER NOT NULL REFERENCES emergency_services (id) ON DELETE CASCADE,
+		PRIMARY KEY (number, aml)
+	);
+	CREATE INDEX emergency_numbers_service_id ON emergency_numbers (service_id);
+	CREATE TABLE emergency_esmes (
+		service_id INTEGER NOT NULL REFERENCES emergency_services (id) ON DELETE CASCADE,
+		position INTEGER NOT NULL CHECK (position >= 0),
+		esme_id INTEGER NOT NULL REFERENCES esmes (id) ON DELETE CASCADE,
+		PRIMARY KEY (service_id, position),
+		UNIQUE (service_id, esme_id)
+	);
+	CREATE INDEX emergency_esmes_esme_id ON emergency_esmes (esme_id);
+	CREATE TABLE emergency_texts (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		message_id INTEGER NOT NULL UNIQUE,
+		service_id INTEGER REFERENCES emergency_services (id) ON DELETE SET NULL,
+		service_name TEXT NOT NULL,
+		aml INTEGER NOT NULL DEFAULT 0 CHECK (aml IN (0, 1)),
+		imsi TEXT NOT NULL DEFAULT '',
+		originator TEXT NOT NULL,
+		number TEXT NOT NULL,
+		received_at INTEGER NOT NULL,
+		concatenation INTEGER,
+		esme TEXT NOT NULL DEFAULT '',
+		failovers INTEGER NOT NULL DEFAULT 0,
+		acknowledged_at INTEGER,
+		closed_at INTEGER,
+		outcome TEXT CHECK (outcome IN ('delivered', 'bounced', 'failed')),
+		reason TEXT CHECK (reason IN ('no_esme', 'suspended', 'refused', 'timeout')),
+		bounce_back_message_id INTEGER,
+		CHECK ((outcome IS NULL) = (closed_at IS NULL)),
+		CHECK ((outcome = 'delivered') = (acknowledged_at IS NOT NULL)),
+		CHECK ((outcome IN ('bounced', 'failed')) = (reason IS NOT NULL))
+	);
+	CREATE INDEX emergency_texts_received_at ON emergency_texts (received_at);
+	CREATE INDEX emergency_texts_originator ON emergency_texts (originator, number, concatenation);
+	CREATE INDEX emergency_texts_service_id ON emergency_texts (service_id, id);
+	ALTER TABLE esme_deliveries ADD COLUMN emergency_service_id INTEGER;
+	ALTER TABLE esme_deliveries ADD COLUMN esme_position INTEGER;
+	CREATE INDEX esme_deliveries_emergency ON esme_deliveries (expires_at)
+		WHERE result IS NULL AND emergency_service_id IS NOT NULL;
+	ALTER TABLE messages ADD COLUMN priority INTEGER NOT NULL DEFAULT 0 CHECK (priority IN (0, 1));
+	CREATE INDEX messages_priority_due ON messages (next_attempt_at, msisdn) WHERE status = 'pending' AND priority = 1;
+	ALTER TABLE retention ADD COLUMN emergency_records INTEGER NOT NULL DEFAULT 63072000000000000
+		CHECK (emergency_records >= 86400000000000);`,
 }
+
+const emergencySchema = 2
 
 type Option func(*DB)
 

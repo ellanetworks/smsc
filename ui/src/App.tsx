@@ -6,6 +6,7 @@ import Cluster from "@/pages/Cluster";
 import ClusterJoin from "@/pages/ClusterJoin";
 import Dashboard from "@/pages/Dashboard";
 import Diameter from "@/pages/Diameter";
+import Emergency from "@/pages/Emergency";
 import Initialize from "@/pages/Initialize";
 import Login from "@/pages/Login";
 import Messages from "@/pages/Messages";
@@ -43,6 +44,11 @@ const pages: { path: string; element: ReactElement; permission: Permission }[] =
     { path: "/operator", element: <Operator />, permission: "operator:read" },
     { path: "/diameter", element: <Diameter />, permission: "diameter:read" },
     { path: "/smpp", element: <SMPP />, permission: "esme:read" },
+    {
+      path: "/emergency",
+      element: <Emergency />,
+      permission: "emergency:read",
+    },
     { path: "/messages", element: <Messages />, permission: "message:read" },
     { path: "/users", element: <Users />, permission: "user:admin" },
     {

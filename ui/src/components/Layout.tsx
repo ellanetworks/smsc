@@ -26,6 +26,7 @@ import {
   Cable as CableIcon,
   Check as CheckIcon,
   DarkMode as DarkModeIcon,
+  Emergency as EmergencyIcon,
   Feed as FeedIcon,
   Hub as HubIcon,
   Info as InfoIcon,
@@ -111,6 +112,12 @@ const navItems: NavItem[] = [
     label: "SMPP",
     icon: <LanIcon color="primary" />,
     permission: "esme:read",
+  },
+  {
+    to: "/emergency",
+    label: "Emergency",
+    icon: <EmergencyIcon color="primary" />,
+    permission: "emergency:read",
   },
   {
     to: "/messages",

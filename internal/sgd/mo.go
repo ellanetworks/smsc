@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/ellanetworks/core/diameter"
@@ -18,6 +19,10 @@ import (
 
 type MessageStore interface {
 	CreateMessage(ctx context.Context, m db.NewMessage) (int64, error)
+}
+
+type emergencyNumbers interface {
+	IsEmergencyNumber(ctx context.Context, number string, aml bool) (bool, error)
 }
 
 type Handler struct {
@@ -97,7 +102,11 @@ func (h *Handler) moForwardShortMessage(ctx context.Context, req *diameter.Messa
 	if db.ServedByHSS(submit.Destination.TypeOfNumber) {
 		if recipient, err = current.Operator.Numbering.International(submit.Destination.TypeOfNumber,
 			submit.Destination.Digits); err != nil || !tgpp.ValidE164(recipient) {
-			return h.submitRejected(ctx, req, tpdu.FailureInvalidSMEAddress, receivedAt)
+			if !h.emergencyNumber(ctx, submit.Destination, tpdu.IsAML(smRPUI.Data)) {
+				return h.submitRejected(ctx, req, tpdu.FailureInvalidSMEAddress, receivedAt)
+			}
+
+			recipient, _, _ = strings.Cut(submit.Destination.Digits, "#")
 		}
 	}
 
@@ -131,6 +140,7 @@ func (h *Handler) moForwardShortMessage(ctx context.Context, req *diameter.Messa
 		},
 		MSISDN:             recipient,
 		Origin:             db.OriginMobile,
+		IMSI:               user.IMSI,
 		MessageReference:   submit.MessageReference,
 		ProtocolIdentifier: submit.ProtocolIdentifier,
 		RejectDuplicates:   submit.RejectDuplicates,
@@ -239,4 +249,20 @@ func withRequestID(ctx context.Context, req *diameter.Message) context.Context {
 	binary.BigEndian.PutUint32(e2e[:], req.EndToEndID)
 
 	return db.WithRequestID(ctx, db.RequestIDOf(originHost.Data, sessionID.Data, e2e[:]))
+}
+
+func (h *Handler) emergencyNumber(ctx context.Context, a tpdu.Address, aml bool) bool {
+	numbers, ok := h.Store.(emergencyNumbers)
+	if !ok || a.TypeOfNumber == tpdu.TypeOfNumberInternational {
+		return false
+	}
+
+	number, _, _ := strings.Cut(a.Digits, "#")
+
+	found, err := numbers.IsEmergencyNumber(ctx, number, aml)
+	if err != nil {
+		h.Logger.WarnContext(ctx, "failed to check for an emergency number", slog.Any("error", err))
+	}
+
+	return found
 }

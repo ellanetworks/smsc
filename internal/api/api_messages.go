@@ -306,6 +306,8 @@ func submitError(err error) (int, string) {
 		return http.StatusBadRequest, "binary user data exceeds 140 octets"
 	case errors.Is(err, submission.ErrTextTooLong):
 		return http.StatusBadRequest, "text is too long"
+	case errors.Is(err, db.ErrEmergencyNumber):
+		return http.StatusBadRequest, "to is an emergency number; only phones can send to it"
 	case errors.Is(err, submission.ErrEncodeText):
 		return http.StatusInternalServerError, "Failed to encode text"
 	case errors.Is(err, encryption.ErrLocked):

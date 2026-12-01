@@ -111,6 +111,8 @@ type Store interface {
 	RetryMODelivery(ctx context.Context, id int64, next time.Time, nodeID string) error
 	ReleaseMODelivery(ctx context.Context, id int64, nodeID string, now time.Time) error
 	ExpireMODeliveries(ctx context.Context, now time.Time) (int, error)
+	FailoverEmergency(ctx context.Context, id int64, position int, at time.Time) (db.EmergencyResult, error)
+	SweepEmergencies(ctx context.Context, now time.Time) ([]db.EmergencyResult, error)
 }
 
 type Service struct {

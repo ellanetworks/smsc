@@ -19,13 +19,15 @@ This path returns the retention.
 | Field  | Type | Description |
 | ------ | ---- | ----------- |
 | `days` | int  | Days a message is kept once it has its final status. Default: `30`. |
+| `emergency_records_days` | int | Days an emergency text record is kept. Default: `730`. |
 
 ### Sample Response
 
 ```json
 {
     "result": {
-        "days": 30
+        "days": 30,
+        "emergency_records_days": 730
     }
 }
 ```
@@ -43,12 +45,14 @@ This path replaces the retention. It applies from the next deletion, within the 
 | Field  | Type | Required | Description |
 | ------ | ---- | -------- | ----------- |
 | `days` | int  | Yes      | At least 1. |
+| `emergency_records_days` | int | No | At least 1. Default: unchanged. |
 
 ### Sample Request
 
 ```json
 {
-    "days": 7
+    "days": 7,
+    "emergency_records_days": 365
 }
 ```
 
@@ -57,7 +61,8 @@ This path replaces the retention. It applies from the next deletion, within the 
 ```json
 {
     "result": {
-        "days": 7
+        "days": 7,
+        "emergency_records_days": 365
     }
 }
 ```

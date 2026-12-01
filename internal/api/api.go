@@ -96,6 +96,7 @@ type Config struct {
 	Requests       *RequestMetrics
 	Auth           AuthStore
 	ESMEs          ESMEStore
+	Emergency      EmergencyStore
 	OIDC           OIDC
 	SMPP           SMPP
 	Backups        Backups
@@ -150,6 +151,15 @@ func routes(cfg Config, a *auth) []route {
 		{"GET /api/v1/esmes/{system_id}", PermReadESME, GetESME(cfg)},
 		{"PUT /api/v1/esmes/{system_id}", PermUpdateESME, a.needsLogin(UpdateESME(a))},
 		{"DELETE /api/v1/esmes/{system_id}", PermUpdateESME, a.needsLogin(DeleteESME(a))},
+		{"GET /api/v1/emergency/services", PermReadEmergency, ListEmergencyServices(cfg)},
+		{"POST /api/v1/emergency/services", PermUpdateEmergency, a.needsLogin(CreateEmergencyService(a))},
+		{"GET /api/v1/emergency/services/{name}", PermReadEmergency, GetEmergencyService(cfg)},
+		{"PUT /api/v1/emergency/services/{name}", PermUpdateEmergency, a.needsLogin(UpdateEmergencyService(a))},
+		{"DELETE /api/v1/emergency/services/{name}", PermUpdateEmergency, a.needsLogin(DeleteEmergencyService(a))},
+		{"POST /api/v1/emergency/services/{name}/suspend", PermSuspendEmergency, a.needsLogin(SuspendEmergencyService(a))},
+		{"POST /api/v1/emergency/services/{name}/resume", PermSuspendEmergency, a.needsLogin(ResumeEmergencyService(a))},
+		{"GET /api/v1/emergency/texts", PermReadEmergencyTexts, ListEmergencyTexts(a)},
+		{"GET /api/v1/emergency/texts/{id}", PermReadEmergencyTexts, GetEmergencyText(a)},
 		{"GET /api/v1/operator", PermReadOperator, GetOperator(cfg)},
 		{"PUT /api/v1/operator", PermUpdateOperator, UpdateOperator(a)},
 		{"GET /api/v1/delivery", PermReadDelivery, GetDelivery(cfg)},

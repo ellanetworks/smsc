@@ -4,13 +4,11 @@ description: RESTful API reference for managing the ESME accounts of the SMPP li
 
 # ESMEs
 
-An ESME account is what an External Short Message Entity, such as an OTA platform, binds to the [SMPP listener](../smpp.md) with, with at most 4 sessions at once. It acts as its user: the messages it submits are the user's, and the user's role decides which binds it may make. See [Binds](../smpp.md#binds).
-
-An ESME with routes also receives the short messages sent to the numbers of its routes, as `deliver_sm` on a receiver or transceiver session. See [Routed messages](../smpp.md#routed-messages).
-
-Reading ESMEs requires Admin, Read Only or Network Manager. Creating, updating and deleting them requires Admin, and an access token: an API token gets `403`.
+An ESME account is what an application, such as an OTA platform, uses to bind to the [SMPP listener](../smpp.md), acting as its user. Managing ESMEs requires Admin and an access token.
 
 ## List ESMEs
+
+This path returns every ESME, with its sessions.
 
 | Method | Path            |
 | ------ | --------------- |
@@ -29,6 +27,7 @@ Reading ESMEs requires Admin, Read Only or Network Manager. Creating, updating a
 | `sessions[].bind_type`      | string  | `transmitter`, `receiver` or `transceiver`. |
 | `sessions[].remote_address` | string  | Address and port of the client. |
 | `sessions[].bound_at`       | string  | Time of the bind. |
+| `emergency_services`        | array   | Names of the [emergency services](emergency.md) that list the ESME. |
 
 The password is never returned.
 
@@ -50,7 +49,8 @@ The password is never returned.
                         "remote_address": "10.1.0.5:40312",
                         "bound_at": "2026-10-27T18:41:55.906Z"
                     }
-                ]
+                ],
+                "emergency_services": []
             }
         ]
     }
@@ -97,20 +97,15 @@ At most 50 ESMEs. Without a `password`, the SMSC generates one of 8 letters and 
         "routes": ["4000"],
         "created_at": "2026-10-27T18:40:02.118Z",
         "sessions": [],
+        "emergency_services": [],
         "password": "q7Rk2LxW"
     }
 }
 ```
 
-### Response Codes
-
-| Code  | Description |
-| ----- | ----------- |
-| `201` | The ESME, with the generated `password` when none was given. |
-| `400` | Invalid field, two of the `routes` overlap, no user with the email, or 50 ESMEs exist. |
-| `409` | An ESME has the `system_id`, or one of the `routes` overlaps a route of another ESME. |
-
 ## Get an ESME
+
+This path returns one ESME, with its sessions.
 
 | Method | Path                        |
 | ------ | --------------------------- |
@@ -121,12 +116,6 @@ At most 50 ESMEs. Without a `password`, the SMSC generates one of 8 letters and 
 | Name        | Type   | Description |
 | ----------- | ------ | ----------- |
 | `system_id` | string | The `system_id` of the ESME, URL-encoded. |
-
-### Response Codes
-
-| Code  | Description |
-| ----- | ----------- |
-| `404` | No ESME has this `system_id`. |
 
 ## Update an ESME
 
@@ -143,15 +132,6 @@ This path replaces the allowed networks of an ESME, and its routes and its passw
 | `password`            | string  | No       | 1 to 8 printable ASCII characters. Without it, the password stays. |
 | `allowed_networks`    | array   | Yes      | As in [Create an ESME](#create-an-esme). |
 | `routes`              | array   | No       | As in [Create an ESME](#create-an-esme). The routes are replaced as a set: `[]` removes them all. Without it, the routes stay. |
-
-### Response Codes
-
-| Code  | Description |
-| ----- | ----------- |
-| `200` | The ESME. |
-| `400` | Invalid field, or two of the `routes` overlap. |
-| `404` | No ESME has this `system_id`. |
-| `409` | One of the `routes` overlaps a route of another ESME. |
 
 ## Delete an ESME
 
@@ -170,3 +150,4 @@ This path deletes an ESME, closes its sessions, drops the receipts and SIM answe
     }
 }
 ```
+

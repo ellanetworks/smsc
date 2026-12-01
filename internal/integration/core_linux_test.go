@@ -49,6 +49,8 @@ type core struct {
 	inflight   map[string]int
 	overlapped []string
 	servedBy   map[string]time.Time
+	mt         map[string][][]byte
+	srrFlags   map[string]uint32
 }
 
 func newCore(t *testing.T, nodes []*node) *core {
@@ -56,7 +58,7 @@ func newCore(t *testing.T, nodes []*node) *core {
 
 	c := &core{
 		t: t, hosts: map[string]string{}, delivered: map[int64]int{}, inflight: map[string]int{},
-		servedBy: map[string]time.Time{},
+		servedBy: map[string]time.Time{}, mt: map[string][][]byte{}, srrFlags: map[string]uint32{},
 	}
 
 	n, err := diameter.New(diameter.Config{
@@ -122,10 +124,14 @@ func (c *core) waitOpen(smsc *node) {
 	})
 }
 
-// TS 29.338 clause 6.2.1
 func (c *core) submit(via *node, from, to int) (int64, error) {
 	id := c.next.Add(1)
 
+	return id, c.forward(via, from, smsSubmit(msisdnOf(to), id))
+}
+
+// TS 29.338 clause 6.2.1
+func (c *core) forward(via *node, from int, tpdu []byte) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -134,17 +140,17 @@ func (c *core) submit(via *node, from, to int) (int64, error) {
 		diameter.Grouped(tgpp.AVPUserIdentifier, diameter.AVPFlagMandatory, tgpp.VendorID,
 			diameter.UTF8String(diameter.AVPUserName, diameter.AVPFlagMandatory, 0, imsiOf(from)),
 			diameter.OctetString(tgpp.AVPMSISDN, diameter.AVPFlagMandatory, tgpp.VendorID, mustTBCD(msisdnOf(from)))),
-		diameter.OctetString(sgd.AVPSMRPUI, diameter.AVPFlagMandatory, tgpp.VendorID, smsSubmit(msisdnOf(to), id)),
+		diameter.OctetString(sgd.AVPSMRPUI, diameter.AVPFlagMandatory, tgpp.VendorID, tpdu),
 	))
 	if err != nil {
-		return 0, err
+		return err
 	}
 
 	if rc := resultOf(ans); rc != diameter.ResultSuccess {
-		return 0, fmt.Errorf("result code %d", rc)
+		return fmt.Errorf("result code %d", rc)
 	}
 
-	return id, nil
+	return nil
 }
 
 func (c *core) serve(_ context.Context, _ *diameter.Conn, req *diameter.Message) *diameter.Message {
@@ -175,6 +181,14 @@ func (c *core) route(req *diameter.Message) *diameter.Message {
 	i, err := strconv.Atoi(strings.TrimPrefix(msisdn, "1555"))
 	if err != nil {
 		return c.answer(req, diameter.ResultInvalidAVPValue)
+	}
+
+	if f, ok := req.Find(s6c.AVPSRRFlags, tgpp.VendorID); ok {
+		v, _ := f.Unsigned32()
+
+		c.mu.Lock()
+		c.srrFlags[msisdn] |= v
+		c.mu.Unlock()
 	}
 
 	ans := c.answer(req, diameter.ResultSuccess)
@@ -218,6 +232,10 @@ func (c *core) deliver(req *diameter.Message) *diameter.Message {
 	time.Sleep(time.Duration(c.delay.Load()))
 
 	if ui, ok := req.Find(sgd.AVPSMRPUI, tgpp.VendorID); ok {
+		c.mu.Lock()
+		c.mt[imsi] = append(c.mt[imsi], append([]byte(nil), ui.Data...))
+		c.mu.Unlock()
+
 		if i := bytes.LastIndexByte(ui.Data, '#'); i >= 0 {
 			if id, err := strconv.ParseInt(string(ui.Data[i+1:]), 10, 64); err == nil {
 				c.mu.Lock()
@@ -260,6 +278,20 @@ func (c *core) firstDelivery(by *node, to int) (time.Time, bool) {
 	at, ok := c.servedBy[strings.ToLower(c.hosts[by.name])+"/"+imsiOf(to)]
 
 	return at, ok
+}
+
+func (c *core) received(to int) [][]byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return append([][]byte(nil), c.mt[imsiOf(to)]...)
+}
+
+func (c *core) routingFlags(to int) uint32 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.srrFlags[msisdnOf(to)]
 }
 
 func (c *core) overlaps() []string {
