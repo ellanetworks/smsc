@@ -6,6 +6,11 @@ description: What emergency texts are in Ella SMSC, how they reach the emergency
 
 Emergency texts let people text an emergency number, such as 911, 999 or 112, and reach the emergency services. Emergency services are set up on the **Emergency** page of the UI, or with the [Emergency API](../reference/api/emergency.md).
 
+<figure markdown="span">
+  ![Emergency Texts](../images/emergency_texts.svg){ width="800" }
+  <figcaption>Emergency Texts</figcaption>
+</figure>
+
 ## Recognising an emergency text
 
 A text is an emergency text when the number the phone dialled is a number of an emergency service. The core and the IMS forward every text to the SMSC as an ordinary short message, so the SMSC is the first place where it can be recognised.
