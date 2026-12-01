@@ -397,19 +397,14 @@ A routed message an ESME submitted itself also gets its [receipt](#delivery-rece
 
 ### Emergency texts
 
-An emergency text goes to the first ESME of its service with a receiver or transceiver session on a node of the cluster, as a `deliver_sm` with the [routed `deliver_sm` fields](#routed-deliver_sm-fields) and `priority_flag` `3`. What the SMSC does with the text after each event:
+An emergency text goes to the first bound ESME of its service, as a `deliver_sm` with the [routed `deliver_sm` fields](#routed-deliver_sm-fields) and `priority_flag` `3`.
 
-| Event | Action |
-| ----- | ------ |
-| `deliver_sm_resp` with `ESME_ROK` | Closed as `delivered`. |
-| `deliver_sm_resp` with `ESME_RTHROTTLED`, `ESME_RX_T_APPN` or `ESME_RSYSERR`, a `generic_nack`, or an error | Sent again to the same ESME after 1, then 2 seconds. On the third failure, sent to the next ESME. |
-| No `deliver_sm_resp` within 5 seconds, or before the deadline when it is sooner | Sent to the next ESME. |
-| `deliver_sm_resp` with any other status, or a text that cannot be made a `deliver_sm` | Sent to the next ESME. |
-| The session ends before the response | Sent again to a session of the same ESME. |
-| The node sending the text leaves the cluster | Sent again within a second to a session of the same ESME on another node. |
-| The ESME has no receiver or transceiver session in the cluster | Sent to the next ESME within a second. |
-| No next ESME | Closed with reason `refused`, or `no_esme` when no ESME is bound. |
-| The deadline, 30 seconds after receipt, passes before an acknowledgement | Closed with reason `timeout`. |
+| `deliver_sm` outcome | Action |
+| -------------------- | ------ |
+| `ESME_ROK` | Delivered. |
+| `ESME_RTHROTTLED`, `ESME_RX_T_APPN`, `ESME_RSYSERR` or `generic_nack` | Sent again after 1, then 2 seconds. On the third failure, sent to the next ESME. |
+| Any other status, or no response within 5 seconds | Sent to the next ESME. |
+| No ESME acknowledges it within 30 seconds | Bounced back. |
 
 ## `command_status` values
 
@@ -470,8 +465,6 @@ Behaviours that SMPP 3.4 does not define:
 | The SIM's answer is an SME Manual/User Acknowledgement, with `receipted_message_id`. | [SIM answers](#sim-answers) |
 | `priority_flag` on `submit_sm` is ignored; a message from an ESME that an emergency service lists is a priority message. | [User data and optional parameters](#user-data-and-optional-parameters) |
 | An emergency text is a `deliver_sm` with `priority_flag` `3`. | [Emergency texts](#emergency-texts) |
-| For an emergency text, `ESME_RTHROTTLED` and `ESME_RSYSERR` are temporary, like `ESME_RX_T_APPN`. | [Emergency texts](#emergency-texts) |
-| For an emergency text, no response within 5 seconds, `ESME_RX_P_APPN`, `ESME_RX_R_APPN` and other statuses send it to the next ESME. | [Emergency texts](#emergency-texts) |
 
 ## Not supported
 

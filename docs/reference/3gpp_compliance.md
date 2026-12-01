@@ -44,6 +44,10 @@ Ella SMSC implements the 3GPP SMSC of TS 23.040, with the S6c, SGd and Gdd Diame
 - **SC time stamps.** Distinct for the messages to a phone.
 - **Numbering.** International, national and unknown types of number, converted to international with the operator's numbering plan.
 
+### Emergency texts (TS 22.101)
+
+- **Short messages to an emergency number (§10.11).** Relayed to the [emergency service](../explanation/emergency_texts.md) of that number over SMPP, and its replies routed back to the sender.
+
 ## Not supported
 
 - **SMS-COMMAND.** Refused with the TP-Failure-Cause `command_unsupported`.
