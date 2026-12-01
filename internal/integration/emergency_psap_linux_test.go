@@ -47,9 +47,14 @@ func startPSAP(t *testing.T, image string) *psap {
 		t.Fatal(err)
 	}
 
-	out, err := exec.CommandContext(context.Background(), "docker", "create", "--network", "host", image).Output()
+	var stderr bytes.Buffer
+
+	create := exec.CommandContext(context.Background(), "docker", "create", "--network", "host", image)
+	create.Stderr = &stderr
+
+	out, err := create.Output()
 	if err != nil {
-		t.Fatalf("docker create %s: %v", image, err)
+		t.Fatalf("docker create %s: %v: %s", image, err, stderr.Bytes())
 	}
 
 	p := &psap{t: t, container: strings.TrimSpace(string(out)), base: "http://127.0.0.1:" + strconv.Itoa(port) + "/api/v1"}
