@@ -275,10 +275,14 @@ func TestClusterJoinThroughTheAPI(t *testing.T) {
 
 		defer func() { _ = resp.Body.Close() }()
 
-		var res api.Readiness
-		if json.NewDecoder(resp.Body).Decode(&res) != nil {
+		var body struct {
+			Result api.Readiness `json:"result"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&body) != nil {
 			return false
 		}
+
+		res := body.Result
 
 		i := slices.IndexFunc(res.Checks, func(c cluster.Check) bool { return c.Name == cluster.CheckMember })
 
