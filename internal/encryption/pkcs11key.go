@@ -2,6 +2,7 @@ package encryption
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -21,11 +22,14 @@ import (
 )
 
 const (
-	TypePKCS11        = "pkcs11"
-	MechanismRSAOAEP  = "rsa-oaep"
-	MinRSAKeyBits     = 3072
-	maxPINFileSize    = 1024
-	rsaFingerprintLen = 8
+	TypePKCS11             = "pkcs11"
+	MechanismRSAOAEP       = "rsa-oaep"
+	MinRSAKeyBits          = 3072
+	maxPINFileSize         = 1024
+	rsaFingerprintLen      = 8
+	wrapVersion2      byte = 0x02
+	minWrapNonceSize       = 12
+	maxWrapNonceSize       = 16
 )
 
 var (
@@ -35,8 +39,17 @@ var (
 
 	rejectedPIN = []uint{
 		pkcs11.CKR_PIN_INCORRECT, pkcs11.CKR_PIN_INVALID, pkcs11.CKR_PIN_LEN_RANGE, pkcs11.CKR_PIN_EXPIRED,
-		pkcs11.CKR_PIN_LOCKED,
+		pkcs11.CKR_PIN_LOCKED, pkcs11.CKR_USER_PIN_NOT_INITIALIZED,
 	}
+
+	unavailable = []uint{
+		pkcs11.CKR_DEVICE_REMOVED, pkcs11.CKR_TOKEN_NOT_PRESENT, pkcs11.CKR_SESSION_HANDLE_INVALID, pkcs11.CKR_SESSION_CLOSED,
+		pkcs11.CKR_USER_NOT_LOGGED_IN,
+	}
+
+	rejectedLoginsMu sync.Mutex
+	rejectedLogins   = map[[sha256.Size]byte]struct{}{}
+	loginSalt        = randomBytes(sha256.Size)
 )
 
 type PKCS11Config struct {
@@ -116,6 +129,21 @@ func LoadPKCS11Key(cfg PKCS11Config) (*PKCS11Key, error) {
 		return nil, err
 	}
 
+	info, err := ctx.GetTokenInfo(slot)
+	if err != nil {
+		return nil, fmt.Errorf("%w: read the token information: %w", ErrPKCS11, err)
+	}
+
+	login := loginID(cfg.Library, slot, info, pin)
+	if loginRejected(login) {
+		return nil, fmt.Errorf("%w: %w: the token already rejected this PIN, so Ella SMSC does not send it again "+
+			"until it restarts", ErrPKCS11, ErrPINRejected)
+	}
+
+	if err := checkPINFlags(info.Flags); err != nil {
+		return nil, err
+	}
+
 	session, err := ctx.OpenSession(slot, pkcs11.CKF_SERIAL_SESSION)
 	if err != nil {
 		return nil, fmt.Errorf("%w: open a session: %w", ErrPKCS11, err)
@@ -126,10 +154,64 @@ func LoadPKCS11Key(cfg PKCS11Config) (*PKCS11Key, error) {
 	if err := k.find(cfg, string(pin)); err != nil {
 		k.Zeroize()
 
+		if errors.Is(err, ErrPINRejected) {
+			rejectLogin(login)
+		}
+
 		return nil, err
 	}
 
 	return k, nil
+}
+
+func isRejectedPIN(err error) bool {
+	return slices.ContainsFunc(rejectedPIN, func(code uint) bool { return isCode(err, code) })
+}
+
+func checkPINFlags(flags uint) error {
+	switch {
+	case flags&pkcs11.CKF_USER_PIN_LOCKED != 0:
+		return fmt.Errorf("%w: %w: the token has locked the user PIN", ErrPKCS11, ErrPINRejected)
+	case flags&pkcs11.CKF_USER_PIN_FINAL_TRY != 0:
+		return fmt.Errorf("%w: %w: one more wrong PIN locks the token's user PIN, so Ella SMSC does not log in: "+
+			"log in once with the correct PIN outside Ella SMSC to reset the counter", ErrPKCS11, ErrPINRejected)
+	}
+
+	return nil
+}
+
+func loginID(library string, slot uint, info pkcs11.TokenInfo, pin []byte) [sha256.Size]byte {
+	mac := hmac.New(sha256.New, loginSalt)
+
+	for _, field := range [][]byte{
+		[]byte(library), binary.BigEndian.AppendUint64(nil, uint64(slot)), []byte(info.Label),
+		[]byte(info.ManufacturerID), []byte(info.Model), []byte(info.SerialNumber), pin,
+	} {
+		_, _ = mac.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
+		_, _ = mac.Write(field)
+	}
+
+	var id [sha256.Size]byte
+
+	copy(id[:], mac.Sum(nil))
+
+	return id
+}
+
+func loginRejected(id [sha256.Size]byte) bool {
+	rejectedLoginsMu.Lock()
+	defer rejectedLoginsMu.Unlock()
+
+	_, ok := rejectedLogins[id]
+
+	return ok
+}
+
+func rejectLogin(id [sha256.Size]byte) {
+	rejectedLoginsMu.Lock()
+	defer rejectedLoginsMu.Unlock()
+
+	rejectedLogins[id] = struct{}{}
 }
 
 func ReadPIN(path string) ([]byte, error) {
@@ -201,7 +283,7 @@ func findSlot(ctx *pkcs11.Ctx, cfg PKCS11Config) (uint, error) {
 func (k *PKCS11Key) find(cfg PKCS11Config, pin string) error {
 	if err := k.ctx.Login(k.session, pkcs11.CKU_USER, pin); err != nil &&
 		!isCode(err, pkcs11.CKR_USER_ALREADY_LOGGED_IN) {
-		if slices.ContainsFunc(rejectedPIN, func(code uint) bool { return isCode(err, code) }) {
+		if isRejectedPIN(err) {
 			return fmt.Errorf("%w: %w: log in to the token: %w", ErrPKCS11, ErrPINRejected, err)
 		}
 
@@ -363,6 +445,26 @@ func (k *PKCS11Key) Wrap(root []byte) ([]byte, error) {
 		return nil, ErrZeroized
 	}
 
+	wrapped, err := k.wrap(root)
+	if err != nil {
+		return nil, err
+	}
+
+	unwrapped, err := k.unwrap(wrapped)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the token cannot unwrap the root key it wrapped: %w", ErrPKCS11, err)
+	}
+
+	defer clear(unwrapped)
+
+	if subtle.ConstantTimeCompare(unwrapped, root) != 1 {
+		return nil, fmt.Errorf("%w: the token unwrapped a different root key than it wrapped", ErrPKCS11)
+	}
+
+	return wrapped, nil
+}
+
+func (k *PKCS11Key) wrap(root []byte) ([]byte, error) {
 	if k.mechanism == MechanismRSAOAEP {
 		bound := k.bindAAD(root)
 		defer clear(bound)
@@ -375,34 +477,81 @@ func (k *PKCS11Key) Wrap(root []byte) ([]byte, error) {
 		return append([]byte{wrapVersion}, wrapped...), nil
 	}
 
-	params := pkcs11.NewGCMParams(randomBytes(nonceSize), k.wrapAAD(), 8*tagSize)
-	defer params.Free()
-
-	if err := k.ctx.EncryptInit(k.session, []*pkcs11.Mechanism{pkcs11.NewMechanism(pkcs11.CKM_AES_GCM, params)},
-		k.key); err != nil {
-		return nil, fmt.Errorf("%w: wrap the root key: %w", ErrPKCS11, err)
+	sealed, iv, err := k.sealGCM(root, randomBytes(nonceSize))
+	if isCode(err, pkcs11.CKR_MECHANISM_PARAM_INVALID) {
+		sealed, iv, err = k.sealGCM(root, make([]byte, nonceSize))
 	}
 
-	sealed, err := k.ctx.Encrypt(k.session, root)
+	if isCode(err, pkcs11.CKR_MECHANISM_PARAM_INVALID) {
+		sealed, iv, err = k.sealGCM(root, nil)
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("%w: wrap the root key: %w", ErrPKCS11, err)
 	}
 
-	iv := params.IV()
-	if len(iv) != nonceSize {
-		return nil, fmt.Errorf("%w: the token used a %d-byte GCM nonce", ErrPKCS11, len(iv))
+	if len(iv) == nonceSize {
+		out := make([]byte, 0, 1+nonceSize+len(sealed))
+
+		return append(append(append(out, wrapVersion), iv...), sealed...), nil
 	}
 
-	out := make([]byte, 0, 1+nonceSize+len(sealed))
+	out := make([]byte, 0, 2+len(iv)+len(sealed))
 
-	return append(append(append(out, wrapVersion), iv...), sealed...), nil
+	return append(append(append(out, wrapVersion2, byte(len(iv))), iv...), sealed...), nil
+}
+
+func (k *PKCS11Key) sealGCM(root, nonce []byte) ([]byte, []byte, error) {
+	params := pkcs11.NewGCMParams(nonce, k.wrapAAD(), 8*tagSize)
+	defer params.Free()
+
+	if err := k.ctx.EncryptInit(k.session, []*pkcs11.Mechanism{pkcs11.NewMechanism(pkcs11.CKM_AES_GCM, params)},
+		k.key); err != nil {
+		return nil, nil, err
+	}
+
+	sealed, err := k.ctx.Encrypt(k.session, root)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if nonce == nil {
+		return splitAppendedNonce(sealed, len(root))
+	}
+
+	iv := params.IV()
+
+	switch {
+	case len(iv) != len(nonce):
+		return nil, nil, fmt.Errorf("the token used a %d-byte GCM nonce, want %d", len(iv), len(nonce))
+	case !bytes.Equal(iv, nonce):
+	case isZero(iv):
+		return nil, nil, errors.New("the token kept an all-zero GCM nonce")
+	}
+
+	return sealed, iv, nil
+}
+
+func splitAppendedNonce(sealed []byte, plaintext int) ([]byte, []byte, error) {
+	n := len(sealed) - plaintext - tagSize
+	if n < minWrapNonceSize || n > maxWrapNonceSize {
+		return nil, nil, fmt.Errorf("the token appended %d bytes to the GCM ciphertext, want a nonce of %d to %d bytes",
+			n, minWrapNonceSize, maxWrapNonceSize)
+	}
+
+	iv := bytes.Clone(sealed[len(sealed)-n:])
+	if isZero(iv) {
+		return nil, nil, errors.New("the token appended an all-zero GCM nonce")
+	}
+
+	return sealed[:len(sealed)-n], iv, nil
+}
+
+func isZero(b []byte) bool {
+	return !slices.ContainsFunc(b, func(c byte) bool { return c != 0 })
 }
 
 func (k *PKCS11Key) Unwrap(wrapped []byte) ([]byte, error) {
-	if len(wrapped) < 1+nonceSize+tagSize || wrapped[0] != wrapVersion {
-		return nil, fmt.Errorf("%w: bad root key wrap header", ErrMalformed)
-	}
-
 	k.mu.Lock()
 	defer k.mu.Unlock()
 
@@ -410,21 +559,34 @@ func (k *PKCS11Key) Unwrap(wrapped []byte) ([]byte, error) {
 		return nil, ErrZeroized
 	}
 
+	return k.unwrap(wrapped)
+}
+
+func (k *PKCS11Key) unwrap(wrapped []byte) ([]byte, error) {
 	var (
 		mechanism  *pkcs11.Mechanism
 		ciphertext []byte
 	)
 
 	if k.mechanism == MechanismRSAOAEP {
+		if len(wrapped) < 1+nonceSize+tagSize || wrapped[0] != wrapVersion {
+			return nil, fmt.Errorf("%w: bad root key wrap header", ErrMalformed)
+		}
+
 		params := pkcs11.NewOAEPParams(pkcs11.CKM_SHA256, pkcs11.CKG_MGF1_SHA256, pkcs11.CKZ_DATA_SPECIFIED, nil)
 		mechanism = pkcs11.NewMechanism(pkcs11.CKM_RSA_PKCS_OAEP, params)
 		ciphertext = wrapped[1:]
 	} else {
-		params := pkcs11.NewGCMParams(bytes.Clone(wrapped[1:1+nonceSize]), k.wrapAAD(), 8*tagSize)
+		iv, sealed, err := splitGCMWrap(wrapped)
+		if err != nil {
+			return nil, err
+		}
+
+		params := pkcs11.NewGCMParams(iv, k.wrapAAD(), 8*tagSize)
 		defer params.Free()
 
 		mechanism = pkcs11.NewMechanism(pkcs11.CKM_AES_GCM, params)
-		ciphertext = wrapped[1+nonceSize:]
+		ciphertext = sealed
 	}
 
 	if err := k.ctx.DecryptInit(k.session, []*pkcs11.Mechanism{mechanism}, k.key); err != nil {
@@ -433,7 +595,7 @@ func (k *PKCS11Key) Unwrap(wrapped []byte) ([]byte, error) {
 
 	root, err := k.ctx.Decrypt(k.session, ciphertext)
 	if err != nil {
-		return nil, fmt.Errorf("%w: root key wrap: %w", ErrAuthentication, err)
+		return nil, unwrapFailure(err)
 	}
 
 	if k.mechanism == MechanismRSAOAEP {
@@ -441,6 +603,28 @@ func (k *PKCS11Key) Unwrap(wrapped []byte) ([]byte, error) {
 	}
 
 	return root, nil
+}
+
+func splitGCMWrap(wrapped []byte) ([]byte, []byte, error) {
+	switch {
+	case len(wrapped) >= 1+nonceSize+tagSize && wrapped[0] == wrapVersion:
+		return bytes.Clone(wrapped[1 : 1+nonceSize]), wrapped[1+nonceSize:], nil
+	case len(wrapped) >= 2 && wrapped[0] == wrapVersion2:
+		n := int(wrapped[1])
+		if n >= minWrapNonceSize && n <= maxWrapNonceSize && len(wrapped) >= 2+n+tagSize {
+			return bytes.Clone(wrapped[2 : 2+n]), wrapped[2+n:], nil
+		}
+	}
+
+	return nil, nil, fmt.Errorf("%w: bad root key wrap header", ErrMalformed)
+}
+
+func unwrapFailure(err error) error {
+	if slices.ContainsFunc(unavailable, func(code uint) bool { return isCode(err, code) }) {
+		return fmt.Errorf("%w: unwrap the root key: %w", ErrPKCS11, err)
+	}
+
+	return fmt.Errorf("%w: root key wrap: %w", ErrAuthentication, err)
 }
 
 func (k *PKCS11Key) bindAAD(root []byte) []byte {

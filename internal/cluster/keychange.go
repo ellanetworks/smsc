@@ -260,12 +260,13 @@ func (m *keyManager) planKeyChange(ctx context.Context) (*keyChange, error) {
 	var waiting []string
 
 	for _, member := range members {
-		key := member.EncryptionKey
-		if member.NodeID == m.n.id {
-			key = m.unlockedWith()
+		if member.NodeID == m.n.id && member.EncryptionKey != c.target && m.unlockedWith() == c.target {
+			member.EncryptionKey = c.target
+
+			return nil, m.n.db.RegisterMember(ctx, member)
 		}
 
-		if key != c.target {
+		if member.EncryptionKey != c.target || member.NodeID == m.n.id && m.unlockedWith() != c.target {
 			waiting = append(waiting, member.NodeID)
 		}
 	}

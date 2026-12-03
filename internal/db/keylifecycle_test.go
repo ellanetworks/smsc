@@ -5,8 +5,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/ellanetworks/smsc/internal/encryption"
 )
 
 func rotateInMemory(t *testing.T, d *DB) {
@@ -309,5 +312,103 @@ func TestReencryptionPagesPastUndecryptableRows(t *testing.T) {
 
 	if bad != 2 || cursor.Message != ids[2] {
 		t.Fatalf("paged to message %d past %d undecryptable rows; want %d past 2", cursor.Message, bad, ids[2])
+	}
+}
+
+const (
+	retireMemberA = "01a1ac75-e354-762b-b38f-013c0a7ca8a1"
+	retireMemberB = "01a1ac75-e354-762b-b38f-013c0a7ca8b2"
+)
+
+func registerKey(t *testing.T, d *DB, id, address, key string) {
+	t.Helper()
+
+	if err := d.RegisterMember(context.Background(), Member{
+		NodeID: id, Address: address, Version: "v", EncryptionKey: key,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func prepareRetire(t *testing.T, d *DB, oldKey string) (KeyChange, string) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	target, err := encryption.GenerateFileKey(filepath.Join(t.TempDir(), "encryption-new.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(target.Zeroize)
+
+	registerKey(t, d, retireMemberA, "192.0.2.1:7000", oldKey)
+	registerKey(t, d, retireMemberB, "192.0.2.2:7000", oldKey)
+
+	st, err := d.EncryptionKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w, err := encryption.Rewrap(target, st.Wraps, st.Keyring, st.KeyringID, testClusterKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := d.AddRootWrap(ctx, st, w); err != nil {
+		t.Fatal(err)
+	}
+
+	registerKey(t, d, retireMemberA, "192.0.2.1:7000", target.Fingerprint())
+
+	if st, err = d.EncryptionKeys(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	sealed, next, upgrade, err := d.keys.Rotate(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(next.Zeroize)
+
+	change, err := d.PrepareKeyChange(ctx, st, true, sealed, next, upgrade)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return change, target.Fingerprint()
+}
+
+func TestTheRetireWaitsForEveryMemberToUseTheNewKey(t *testing.T) {
+	d := openTestDB(t)
+	ctx := context.Background()
+
+	change, target := prepareRetire(t, d, testClusterKey(t).Fingerprint())
+
+	if err := d.ChangeKeys(ctx, change); !errors.Is(err, ErrKeysChanged) {
+		t.Fatalf("retire while member B uses the previous key = %v, want %v", err, ErrKeysChanged)
+	}
+
+	registerKey(t, d, retireMemberB, "192.0.2.2:7000", target)
+
+	if err := d.ChangeKeys(ctx, change); err != nil {
+		t.Fatalf("retire once every member uses %s = %v", target, err)
+	}
+
+	st, err := d.EncryptionKeys(ctx)
+	if err != nil || len(st.Wraps) != 1 || st.Wraps[0].Fingerprint != target {
+		t.Fatalf("wraps after the retire = %+v, %v, want only %s", st.Wraps, err, target)
+	}
+}
+
+func TestTheRetireSkipsTheMemberCheckBeforeTheClusterUpgrades(t *testing.T) {
+	d := openBaselineDB(t)
+	newTestCluster(t, d)
+
+	change, _ := prepareRetire(t, d, testClusterKey(t).Fingerprint())
+
+	if err := d.ChangeKeys(context.Background(), change); err != nil {
+		t.Fatalf("retire on schema %d = %v, want the release's behaviour", d.Schema(), err)
 	}
 }

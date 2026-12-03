@@ -4,7 +4,7 @@ description: Step-by-step instructions to keep the encryption key of Ella SMSC o
 
 # Use an HSM
 
-Keep the [encryption key](../explanation/encryption_at_rest.md) on a hardware security module (HSM), so that it never leaves the device. Here we use a YubiHSM 2, but any PKCS#11 HSM works.
+Keep the [encryption key](../explanation/encryption_at_rest.md) on a hardware security module (HSM), so that it never leaves the device. Here we use a YubiHSM 2. See the [validated HSMs](../reference/system_reqs.md#hsms).
 
 ## Prerequisites
 
