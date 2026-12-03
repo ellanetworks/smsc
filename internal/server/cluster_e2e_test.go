@@ -262,7 +262,7 @@ func TestClusterJoinThroughTheAPI(t *testing.T) {
 		t.Fatalf("DELETE member = %d", code)
 	}
 
-	eventuallyOK(t, "the removed node to fail readiness", func() bool {
+	eventuallyOK(t, "the removed node to fail readiness as removed", func() bool {
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, b.url+"/api/v1/readyz", nil)
 		if err != nil {
 			return false
@@ -273,9 +273,21 @@ func TestClusterJoinThroughTheAPI(t *testing.T) {
 			return false
 		}
 
-		_ = resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
-		return resp.StatusCode == http.StatusServiceUnavailable
+		var body struct {
+			Result api.Readiness `json:"result"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&body) != nil {
+			return false
+		}
+
+		res := body.Result
+
+		i := slices.IndexFunc(res.Checks, func(c cluster.Check) bool { return c.Name == cluster.CheckMember })
+
+		return resp.StatusCode == http.StatusServiceUnavailable && i >= 0 && !res.Checks[i].OK &&
+			res.Checks[i].Detail == cluster.ErrRemoved.Error()
 	})
 }
 
