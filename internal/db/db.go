@@ -478,7 +478,10 @@ var migrations = []string{
 		CHECK (emergency_records >= 86400000000000);`,
 }
 
-const emergencySchema = 2
+const (
+	emergencySchema   = 2
+	retireCheckSchema = 2
+)
 
 type Option func(*DB)
 

@@ -47,9 +47,9 @@ The operator and delivery settings are not in this file: they are in the databas
             - `library` (string): The absolute path to the HSM's PKCS#11 library.
             - `token_label` (string): The label of the token. Either `token_label` or `slot` must be set.
             - `slot` (int): The slot number. Either `token_label` or `slot` must be set.
-            - `pin_file` (string): The path to a file holding the user PIN.
+            - `pin_file` (string): The path to a file holding the user PIN. Ella SMSC does not log in when the token reports the user PIN locked or on its final try, and does not send a PIN the token rejected again until it restarts.
             - `key_label` (string): The label of the key.
-            - `mechanism` (string): `aes-gcm`, for an AES-256 key with a check value, or `rsa-oaep`, for an RSA key of 3072 bits or more.
+            - `mechanism` (string): `aes-gcm`, for an AES-256 key with a check value, or `rsa-oaep`, for an RSA key of 3072 bits or more on a token that supports RSA-OAEP with SHA-256 and MGF1-SHA-256.
     - `previous_key` (object, optional): The key being replaced, while [changing the encryption key](../how_to/change_the_encryption_key.md). Same fields as `key`.
 - `telemetry` (object, optional): The [traces](observability.md#traces).
     - `enabled` (boolean, optional): Export traces. Default `false`.

@@ -114,6 +114,12 @@ func applyChangeKeys(a *applyCtx, p KeyChange) (struct{}, error) {
 		return struct{}{}, ErrKeysChanged
 	}
 
+	if p.Retire && a.schema >= retireCheckSchema {
+		if err := everyMemberUses(a, p.Wrap.Fingerprint); err != nil {
+			return struct{}{}, err
+		}
+	}
+
 	if err := reseal(a, p.Term, p.Secrets); err != nil {
 		return struct{}{}, err
 	}
@@ -253,6 +259,37 @@ func (d *DB) PrepareKeyChange(ctx context.Context, st EncryptionKeys, retire boo
 	}
 
 	return c, nil
+}
+
+func everyMemberUses(a *applyCtx, fingerprint string) error {
+	rows, err := a.tx.QueryContext(a.ctx, `SELECT node_id, encryption_key FROM cluster_members
+		WHERE encryption_key != ? ORDER BY node_id`, fingerprint)
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	var waiting []string
+
+	for rows.Next() {
+		var nodeID, key string
+		if err := rows.Scan(&nodeID, &key); err != nil {
+			return err
+		}
+
+		waiting = append(waiting, nodeID+" ("+key+")")
+	}
+
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	if len(waiting) > 0 {
+		return fmt.Errorf("%w: members %v do not use the cluster key %s", ErrKeysChanged, waiting, fingerprint)
+	}
+
+	return nil
 }
 
 type forgetUpgrades struct {

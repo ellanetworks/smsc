@@ -2,6 +2,7 @@ package encryption
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -35,8 +36,17 @@ var (
 
 	rejectedPIN = []uint{
 		pkcs11.CKR_PIN_INCORRECT, pkcs11.CKR_PIN_INVALID, pkcs11.CKR_PIN_LEN_RANGE, pkcs11.CKR_PIN_EXPIRED,
-		pkcs11.CKR_PIN_LOCKED,
+		pkcs11.CKR_PIN_LOCKED, pkcs11.CKR_USER_PIN_NOT_INITIALIZED,
 	}
+
+	unavailable = []uint{
+		pkcs11.CKR_DEVICE_REMOVED, pkcs11.CKR_TOKEN_NOT_PRESENT, pkcs11.CKR_SESSION_HANDLE_INVALID, pkcs11.CKR_SESSION_CLOSED,
+		pkcs11.CKR_USER_NOT_LOGGED_IN,
+	}
+
+	rejectedLoginsMu sync.Mutex
+	rejectedLogins   = map[[sha256.Size]byte]struct{}{}
+	loginSalt        = randomBytes(sha256.Size)
 )
 
 type PKCS11Config struct {
@@ -116,6 +126,21 @@ func LoadPKCS11Key(cfg PKCS11Config) (*PKCS11Key, error) {
 		return nil, err
 	}
 
+	info, err := ctx.GetTokenInfo(slot)
+	if err != nil {
+		return nil, fmt.Errorf("%w: read the token information: %w", ErrPKCS11, err)
+	}
+
+	login := loginID(cfg.Library, slot, info, pin)
+	if loginRejected(login) {
+		return nil, fmt.Errorf("%w: %w: the token already rejected this PIN, so Ella SMSC does not send it again "+
+			"until it restarts", ErrPKCS11, ErrPINRejected)
+	}
+
+	if err := checkPINFlags(info.Flags); err != nil {
+		return nil, err
+	}
+
 	session, err := ctx.OpenSession(slot, pkcs11.CKF_SERIAL_SESSION)
 	if err != nil {
 		return nil, fmt.Errorf("%w: open a session: %w", ErrPKCS11, err)
@@ -126,10 +151,64 @@ func LoadPKCS11Key(cfg PKCS11Config) (*PKCS11Key, error) {
 	if err := k.find(cfg, string(pin)); err != nil {
 		k.Zeroize()
 
+		if errors.Is(err, ErrPINRejected) {
+			rejectLogin(login)
+		}
+
 		return nil, err
 	}
 
 	return k, nil
+}
+
+func isRejectedPIN(err error) bool {
+	return slices.ContainsFunc(rejectedPIN, func(code uint) bool { return isCode(err, code) })
+}
+
+func checkPINFlags(flags uint) error {
+	switch {
+	case flags&pkcs11.CKF_USER_PIN_LOCKED != 0:
+		return fmt.Errorf("%w: %w: the token has locked the user PIN", ErrPKCS11, ErrPINRejected)
+	case flags&pkcs11.CKF_USER_PIN_FINAL_TRY != 0:
+		return fmt.Errorf("%w: %w: one more wrong PIN locks the token's user PIN, so Ella SMSC does not log in: "+
+			"log in once with the correct PIN outside Ella SMSC to reset the counter", ErrPKCS11, ErrPINRejected)
+	}
+
+	return nil
+}
+
+func loginID(library string, slot uint, info pkcs11.TokenInfo, pin []byte) [sha256.Size]byte {
+	mac := hmac.New(sha256.New, loginSalt)
+
+	for _, field := range [][]byte{
+		[]byte(library), binary.BigEndian.AppendUint64(nil, uint64(slot)), []byte(info.Label),
+		[]byte(info.ManufacturerID), []byte(info.Model), []byte(info.SerialNumber), pin,
+	} {
+		_, _ = mac.Write(binary.BigEndian.AppendUint64(nil, uint64(len(field))))
+		_, _ = mac.Write(field)
+	}
+
+	var id [sha256.Size]byte
+
+	copy(id[:], mac.Sum(nil))
+
+	return id
+}
+
+func loginRejected(id [sha256.Size]byte) bool {
+	rejectedLoginsMu.Lock()
+	defer rejectedLoginsMu.Unlock()
+
+	_, ok := rejectedLogins[id]
+
+	return ok
+}
+
+func rejectLogin(id [sha256.Size]byte) {
+	rejectedLoginsMu.Lock()
+	defer rejectedLoginsMu.Unlock()
+
+	rejectedLogins[id] = struct{}{}
 }
 
 func ReadPIN(path string) ([]byte, error) {
@@ -201,7 +280,7 @@ func findSlot(ctx *pkcs11.Ctx, cfg PKCS11Config) (uint, error) {
 func (k *PKCS11Key) find(cfg PKCS11Config, pin string) error {
 	if err := k.ctx.Login(k.session, pkcs11.CKU_USER, pin); err != nil &&
 		!isCode(err, pkcs11.CKR_USER_ALREADY_LOGGED_IN) {
-		if slices.ContainsFunc(rejectedPIN, func(code uint) bool { return isCode(err, code) }) {
+		if isRejectedPIN(err) {
 			return fmt.Errorf("%w: %w: log in to the token: %w", ErrPKCS11, ErrPINRejected, err)
 		}
 
@@ -363,6 +442,26 @@ func (k *PKCS11Key) Wrap(root []byte) ([]byte, error) {
 		return nil, ErrZeroized
 	}
 
+	wrapped, err := k.wrap(root)
+	if err != nil {
+		return nil, err
+	}
+
+	unwrapped, err := k.unwrap(wrapped)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the token cannot unwrap the root key it wrapped: %w", ErrPKCS11, err)
+	}
+
+	defer clear(unwrapped)
+
+	if subtle.ConstantTimeCompare(unwrapped, root) != 1 {
+		return nil, fmt.Errorf("%w: the token unwrapped a different root key than it wrapped", ErrPKCS11)
+	}
+
+	return wrapped, nil
+}
+
+func (k *PKCS11Key) wrap(root []byte) ([]byte, error) {
 	if k.mechanism == MechanismRSAOAEP {
 		bound := k.bindAAD(root)
 		defer clear(bound)
@@ -399,15 +498,19 @@ func (k *PKCS11Key) Wrap(root []byte) ([]byte, error) {
 }
 
 func (k *PKCS11Key) Unwrap(wrapped []byte) ([]byte, error) {
-	if len(wrapped) < 1+nonceSize+tagSize || wrapped[0] != wrapVersion {
-		return nil, fmt.Errorf("%w: bad root key wrap header", ErrMalformed)
-	}
-
 	k.mu.Lock()
 	defer k.mu.Unlock()
 
 	if !k.open {
 		return nil, ErrZeroized
+	}
+
+	return k.unwrap(wrapped)
+}
+
+func (k *PKCS11Key) unwrap(wrapped []byte) ([]byte, error) {
+	if len(wrapped) < 1+nonceSize+tagSize || wrapped[0] != wrapVersion {
+		return nil, fmt.Errorf("%w: bad root key wrap header", ErrMalformed)
 	}
 
 	var (
@@ -433,7 +536,7 @@ func (k *PKCS11Key) Unwrap(wrapped []byte) ([]byte, error) {
 
 	root, err := k.ctx.Decrypt(k.session, ciphertext)
 	if err != nil {
-		return nil, fmt.Errorf("%w: root key wrap: %w", ErrAuthentication, err)
+		return nil, unwrapFailure(err)
 	}
 
 	if k.mechanism == MechanismRSAOAEP {
@@ -441,6 +544,14 @@ func (k *PKCS11Key) Unwrap(wrapped []byte) ([]byte, error) {
 	}
 
 	return root, nil
+}
+
+func unwrapFailure(err error) error {
+	if slices.ContainsFunc(unavailable, func(code uint) bool { return isCode(err, code) }) {
+		return fmt.Errorf("%w: unwrap the root key: %w", ErrPKCS11, err)
+	}
+
+	return fmt.Errorf("%w: root key wrap: %w", ErrAuthentication, err)
 }
 
 func (k *PKCS11Key) bindAAD(root []byte) []byte {
