@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ellanetworks/smsc/internal/db"
+	"github.com/hashicorp/raft"
 )
 
 func waitTombstone(t testing.TB, e *env, id string) {
@@ -159,6 +160,46 @@ func TestRemovedInARaftPartitionIsFenced(t *testing.T) {
 	if _, err := victim.db.Member(context.Background(), victim.node.ID()); err != nil {
 		t.Fatalf("the fenced node applied its own removal: %v", err)
 	}
+
+	parts[i].heal()
+}
+
+func TestRemovedNonVoterThatMissedItsRemovalIsFenced(t *testing.T) {
+	parts := []*partition{{}, {}, {}}
+	c := newClusterWith(t, 3, func(i int, dir, address string) *env {
+		return openWith(t, dir, address, func(cfg *Config) {
+			cfg.transport = parts[i].wrap
+			cfg.removalAfter = time.Hour
+		})
+	})
+
+	c.initialize()
+
+	waitVoters(t, c, 3)
+
+	leader, victim := c.leader(), c.follower()
+
+	r, _ := leader.node.current()
+	if err := r.DemoteVoter(raft.ServerID(victim.node.ID()), 0, addServerTimeout).Error(); err != nil {
+		t.Fatal(err)
+	}
+
+	eventually(t, "the victim to see itself as a non-voter", func() error {
+		if victim.node.voter() {
+			return errors.New("still a voter")
+		}
+
+		return nil
+	})
+
+	i := slices.Index(c.nodes, victim)
+	parts[i].isolate()
+
+	if err := leader.node.RemoveMember(timeout(t), victim.node.ID(), true); err != nil {
+		t.Fatal(err)
+	}
+
+	waitRemoved(t, victim)
 
 	parts[i].heal()
 }

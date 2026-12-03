@@ -472,6 +472,23 @@ func (n *Node) hasLeader() bool {
 	return id != ""
 }
 
+func (n *Node) voter() bool {
+	r, _ := n.current()
+	if r == nil {
+		return false
+	}
+
+	future := r.GetConfiguration()
+	if future.Error() != nil {
+		return false
+	}
+
+	servers := future.Configuration().Servers
+	i := slices.IndexFunc(servers, func(s raft.Server) bool { return string(s.ID) == n.id })
+
+	return i >= 0 && servers[i].Suffrage == raft.Voter
+}
+
 func (n *Node) formStep(ctx context.Context) {
 	rd := n.helloRound(ctx, n.resolveJoin(ctx))
 
