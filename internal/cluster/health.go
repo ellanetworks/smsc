@@ -415,6 +415,10 @@ func (n *Node) isDraining(id raft.ServerID) bool {
 	return err != nil || m.DrainState != db.DrainActive
 }
 
+func (n *Node) mayBeRemoved(leaderless time.Duration) bool {
+	return !n.voter() || leaderless >= cmp.Or(n.cfg.removalAfter, removalAfter)
+}
+
 func (n *Node) onEvents(ev db.Events) {
 	if ev.Members || ev.Replaced {
 		if err := n.certs.refresh(context.Background(), n.db); err != nil {
@@ -460,7 +464,7 @@ func (n *Node) maintain() {
 
 		if n.formation.current() != FormationMember || n.hasLeader() {
 			lastLeader = now
-		} else if now.Sub(lastLeader) >= cmp.Or(n.cfg.removalAfter, removalAfter) && now.Sub(lastProbe) >= removalProbe {
+		} else if n.mayBeRemoved(now.Sub(lastLeader)) && now.Sub(lastProbe) >= removalProbe {
 			lastProbe = now
 
 			ctx, cancel := context.WithTimeout(context.Background(), rpcTimeout)
