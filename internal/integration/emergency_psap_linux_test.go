@@ -44,7 +44,7 @@ func startPSAP(t *testing.T, image string) *psap {
 	port := freePort(t)
 	config := filepath.Join(t.TempDir(), "psap.yaml")
 
-	if err := os.WriteFile(config, fmt.Appendf(nil, "logging:\n  level: debug\ndb:\n  path: /psap.db\napi:\n  address: 127.0.0.1\n  port: %d\n", port), 0o644); err != nil {
+	if err := os.WriteFile(config, fmt.Appendf(nil, "element_id: psap.example.org\nlogging:\n  level: debug\ndb:\n  path: /psap.db\napi:\n  address: 127.0.0.1\n  port: %d\n", port), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -160,11 +160,11 @@ type psapPDU struct {
 }
 
 type psapText struct {
-	Direction string    `json:"direction"`
-	MSISDN    string    `json:"msisdn"`
-	Number    string    `json:"number"`
-	Text      string    `json:"text"`
-	PDUs      []psapPDU `json:"pdus"`
+	Direction       string    `json:"direction"`
+	Number          string    `json:"number"`
+	EmergencyNumber string    `json:"emergency_number"`
+	Text            string    `json:"text"`
+	PDUs            []psapPDU `json:"pdus"`
 }
 
 func (p *psap) waitText(from int) psapText {
@@ -177,7 +177,7 @@ func (p *psap) waitText(from int) psapText {
 			Items []psapText `json:"items"`
 		}
 
-		q := url.Values{"msisdn": {msisdnOf(from)}, "direction": {"in"}, "wait": {"5"}}
+		q := url.Values{"number": {msisdnOf(from)}, "direction": {"in"}, "wait": {"5"}}
 		if err := p.do(http.MethodGet, "/texts?"+q.Encode(), nil, &list); err != nil {
 			return err
 		}
@@ -420,7 +420,7 @@ func TestEmergencyTextsReachEllaPSAP(t *testing.T) {
 
 		got := p.waitText(1)
 
-		if got.Text != "fire at 1 main street" || got.Number != "911" || len(got.PDUs) != 1 || got.PDUs[0].PriorityFlag != 3 {
+		if got.Text != "fire at 1 main street" || got.EmergencyNumber != "911" || len(got.PDUs) != 1 || got.PDUs[0].PriorityFlag != 3 {
 			t.Fatalf("got %+v", got)
 		}
 
@@ -454,7 +454,7 @@ func TestEmergencyTextsReachEllaPSAP(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if got := p.waitText(2); got.Text != "car crash on the bridge" || got.Number != "999" {
+		if got := p.waitText(2); got.Text != "car crash on the bridge" || got.EmergencyNumber != "999" {
 			t.Fatalf("got %+v", got)
 		}
 
@@ -482,7 +482,7 @@ func TestEmergencyTextsReachEllaPSAP(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if got := p.waitText(3); got.Text != "smoke in the basement" || got.Number != "112" {
+		if got := p.waitText(3); got.Text != "smoke in the basement" || got.EmergencyNumber != "112" {
 			t.Fatalf("got %+v", got)
 		}
 	})

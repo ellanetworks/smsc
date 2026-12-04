@@ -68,5 +68,5 @@ jobs:
 
       - name: Cluster integration tests
         env:
-          ELLA_PSAP_IMAGE: ghcr.io/ellanetworks/ella-psap:sha-9a802f7409ba
+          ELLA_PSAP_IMAGE: ghcr.io/ellanetworks/ella-psap:sha-8111c17ae810
         run: go test -tags integration -count=1 -timeout 15m ./internal/integration
