@@ -102,6 +102,7 @@ type Config struct {
 	Backups        Backups
 	Cluster        Cluster
 	Encryption     Encryption
+	EncryptionKey  string
 	JWTSecret      func() []byte
 	OIDCCookieKey  func() []byte
 	SecureCookie   bool

@@ -18,6 +18,7 @@ export interface Status {
   diameter_host: string;
   label_generated: boolean;
   formation?: Formation;
+  encryption_key?: "file" | "pkcs11";
 }
 
 export const getStatus = (): Promise<Status> =>

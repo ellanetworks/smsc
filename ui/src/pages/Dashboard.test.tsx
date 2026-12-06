@@ -82,6 +82,7 @@ const serve = ({
   replaced = 0,
   sso = { enabled: false } as { enabled: boolean; display_name?: string },
   routes = {} as Record<string, Route>,
+  encryptionKey = "file" as string | null,
 } = {}) => {
   const counts: URL[] = [];
   vi.stubGlobal(
@@ -103,7 +104,13 @@ const serve = ({
           }),
         "/api/v1/auth/oidc": () => json(200, { result: sso }),
         "/api/v1/status": () =>
-          json(200, { result: { version: "v0.1.4", initialized: true } }),
+          json(200, {
+            result: {
+              version: "v0.1.4",
+              initialized: true,
+              encryption_key: encryptionKey,
+            },
+          }),
         "/api/v1/diameter": () => json(200, { result: diameter }),
         "/api/v1/esmes": () =>
           json(200, {
@@ -231,7 +238,7 @@ describe("Dashboard", () => {
     ).toEqual([
       "Operator ID",
       "Service Centre Address",
-      "Version",
+      "Encryption Key",
       "Uptime",
       "Process Memory",
       "Database Size",
@@ -245,7 +252,7 @@ describe("Dashboard", () => {
 
     expect(await systemValue("Operator ID")).toBe("001 / 01");
     expect(await systemValue("Service Centre Address")).toBe("+15550000000");
-    expect(await systemValue("Version")).toBe("v0.1.4");
+    expect(await systemValue("Encryption Key")).toBe("File");
   });
 
   it("counts the open Diameter peers and says whether the HSS is open", async () => {
@@ -702,5 +709,16 @@ describe("Dashboard", () => {
 
     await within(card("Diameter Peers")).findByText("1/2");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["pkcs11", "HSM"],
+    ["file", "File"],
+    [null, "N/A"],
+  ] as const)("shows the %s encryption key as %s", async (key, label) => {
+    serve({ encryptionKey: key });
+    render();
+
+    expect(await systemValue("Encryption Key")).toBe(label);
   });
 });

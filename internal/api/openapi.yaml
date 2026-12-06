@@ -3395,7 +3395,7 @@ components:
 
     Status:
       type: object
-      required: [version, revision, initialized, clustered, node_id, display_name, diameter_label, diameter_host, label_generated, formation]
+      required: [version, revision, initialized, clustered, node_id, display_name, diameter_label, diameter_host, label_generated, formation, encryption_key]
       properties:
         formation:
           $ref: "#/components/schemas/Formation"
@@ -3433,6 +3433,10 @@ components:
           description: >-
             Whether diameter_label was generated from the node ID because diameter.host_label is unset. A generated
             host changes when the node is reinstalled.
+        encryption_key:
+          type: string
+          enum: [file, pkcs11]
+          description: Where the answering node's encryption key is, encryption.key.type from its configuration file.
 
     DiameterStatus:
       type: object

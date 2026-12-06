@@ -482,6 +482,17 @@ function SystemItem({
   );
 }
 
+const ENCRYPTION_KEYS: Record<string, { label: string; hint: string }> = {
+  file: {
+    label: "File",
+    hint: "A key file protects the stored message content and secrets.",
+  },
+  pkcs11: {
+    label: "HSM",
+    hint: "A key on an HSM protects the stored message content and secrets. The key never leaves the HSM.",
+  },
+};
+
 const TILE = { xs: 12, sm: "grow" } as const;
 
 const HALF = { xs: 12, md: "grow" } as const;
@@ -863,11 +874,15 @@ export default function Dashboard() {
                 {operator.data?.service_centre_address ?? "N/A"}
               </SystemItem>
               <SystemItem
-                label="Version"
-                hint="Version of Ella SMSC."
+                label="Encryption Key"
+                hint={
+                  ENCRYPTION_KEYS[smscStatus.data?.encryption_key ?? ""]
+                    ?.hint ?? "Where the encryption key of this SMSC is."
+                }
                 loading={smscStatus.isPending}
               >
-                {smscStatus.data?.version ?? "N/A"}
+                {ENCRYPTION_KEYS[smscStatus.data?.encryption_key ?? ""]
+                  ?.label ?? "N/A"}
               </SystemItem>
               <SystemItem
                 label="Uptime"

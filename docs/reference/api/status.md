@@ -26,6 +26,7 @@ This path returns the version of the SMSC, whether it is initialized, and the id
 | `diameter_host` | string | Diameter host of the node. |
 | `label_generated` | boolean | Whether `diameter_label` is the default, from `node_id`. |
 | `formation` | object | See [Formation](#formation). |
+| `encryption_key` | string | Where the node's [encryption key](../../explanation/encryption_at_rest.md#the-encryption-key) is: `file`, a key file, or `pkcs11`, an HSM. The `encryption.key.type` of its [configuration file](../config_file.md). |
 
 ### Sample Response
 
@@ -40,7 +41,8 @@ This path returns the version of the SMSC, whether it is initialized, and the id
         "display_name": "",
         "diameter_label": "smsc-013c0a7ca824",
         "diameter_host": "smsc-013c0a7ca824.node.epc.mnc001.mcc001.3gppnetwork.org",
-        "label_generated": true
+        "label_generated": true,
+        "encryption_key": "file"
     }
 }
 ```

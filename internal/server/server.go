@@ -209,7 +209,7 @@ func (s *Server) Start(ctx context.Context) (err error) {
 
 	s.setHandler(api.NewLimitedHandler(api.Config{
 		Frontend: ui.FS(), Cluster: node, Auth: database, Ready: s.readiness.checks, Metrics: m.registry,
-		Requests: m.requests, SecureCookie: tlsConfig != nil, Logger: s.Logger,
+		Requests: m.requests, SecureCookie: tlsConfig != nil, EncryptionKey: cfg.Encryption.Key.Type, Logger: s.Logger,
 	}, s.unavailable))
 
 	s.apiServer = &http.Server{
@@ -438,6 +438,7 @@ func (s *Server) finish(ctx, base context.Context, addresses []netip.Addr, smppT
 		Backups:        node,
 		Cluster:        node,
 		Encryption:     node,
+		EncryptionKey:  cfg.Encryption.Key.Type,
 		SMPP:           smppSessions{database},
 		Ready:          s.readiness.checks,
 		Received:       m.received,
