@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -804,5 +805,43 @@ func TestBounceBackComesFromTheNumberDialled(t *testing.T) {
 		if b.Originator != (Address{Digits: number, TypeOfNumber: tonUnknown, NumberingPlan: tpdu.NumberingPlanISDN}) {
 			t.Errorf("bounce-back of a text to %s comes from %+v", number, b.Originator)
 		}
+	}
+}
+
+func TestCountEmergencyTexts(t *testing.T) {
+	f := newEmergencyFixture(t)
+	f.bind(t, f.tcc, 1)
+	service := f.service(t, f.tcc)
+
+	f.text(t, "911", 0)
+
+	if err := f.d.SuspendEmergencyService(context.Background(), service, "admin@example.com", "PSAP outage",
+		f.now); err != nil {
+		t.Fatal(err)
+	}
+
+	f.text(t, "911", 6)
+
+	tests := map[string]struct {
+		since time.Time
+		want  []EmergencyCount
+	}{
+		"all": {time.Time{}, []EmergencyCount{
+			{"text-to-911", "pending", 1}, {"text-to-911", EmergencyBounced, 1},
+		}},
+		"none since": {f.now.Add(time.Hour), []EmergencyCount{}},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, err := f.d.CountEmergencyTexts(context.Background(), tc.since)
+			if err != nil {
+				t.Fatalf("CountEmergencyTexts: %v", err)
+			}
+
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("counts = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

@@ -102,6 +102,7 @@ type Config struct {
 	Backups        Backups
 	Cluster        Cluster
 	Encryption     Encryption
+	EncryptionKey  string
 	JWTSecret      func() []byte
 	OIDCCookieKey  func() []byte
 	SecureCookie   bool
@@ -159,6 +160,7 @@ func routes(cfg Config, a *auth) []route {
 		{"POST /api/v1/emergency/services/{name}/suspend", PermSuspendEmergency, a.needsLogin(SuspendEmergencyService(a))},
 		{"POST /api/v1/emergency/services/{name}/resume", PermSuspendEmergency, a.needsLogin(ResumeEmergencyService(a))},
 		{"GET /api/v1/emergency/texts", PermReadEmergencyTexts, ListEmergencyTexts(a)},
+		{"GET /api/v1/emergency/texts/counts", PermReadEmergency, CountEmergencyTexts(cfg)},
 		{"GET /api/v1/emergency/texts/{id}", PermReadEmergencyTexts, GetEmergencyText(a)},
 		{"GET /api/v1/operator", PermReadOperator, GetOperator(cfg)},
 		{"PUT /api/v1/operator", PermUpdateOperator, UpdateOperator(a)},

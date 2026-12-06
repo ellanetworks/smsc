@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -281,5 +282,34 @@ func TestAtMostEightEmergencyServices(t *testing.T) {
 	if code, _, msg := a.do(t, http.MethodPost, "/api/v1/emergency/services", string(body)); code != http.StatusBadRequest ||
 		!strings.Contains(msg, "8 emergency services") {
 		t.Fatalf("a ninth service = %d %q", code, msg)
+	}
+}
+
+func TestCountEmergencyTexts(t *testing.T) {
+	a := newEmergencyAPI(t)
+	a.createEmergencyService(t, textTo911())
+	a.emergencyText(t, "911")
+
+	code, result, msg := a.do(t, http.MethodGet, "/api/v1/emergency/texts/counts", "")
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/v1/emergency/texts/counts = %d %q", code, msg)
+	}
+
+	want := []api.EmergencyTextCount{{Service: "text-to-911", Outcome: "bounced", Count: 1}}
+	if got := decode[api.EmergencyTextCounts](t, result).Items; !reflect.DeepEqual(got, want) {
+		t.Fatalf("counts = %+v, want %+v", got, want)
+	}
+
+	code, result, _ = a.do(t, http.MethodGet, "/api/v1/emergency/texts/counts?start=2100-01-01T00:00:00Z", "")
+	if got := decode[api.EmergencyTextCounts](t, result).Items; code != http.StatusOK || len(got) != 0 {
+		t.Fatalf("counts after the texts = %d %+v", code, got)
+	}
+
+	if code, _, _ := a.do(t, http.MethodGet, "/api/v1/emergency/texts/counts?start=yesterday", ""); code != http.StatusBadRequest {
+		t.Fatalf("an invalid start = %d", code)
+	}
+
+	if events := a.auditEvents(t, "read_emergency_texts"); len(events) != 0 {
+		t.Fatalf("read audit = %v, want none for counts", events)
 	}
 }

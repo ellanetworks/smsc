@@ -193,3 +193,39 @@ This path returns one record. Each request is an audit event, `read_emergency_te
 | GET    | `/api/v1/emergency/texts/{id}`  |
 
 The response is a record, as in [List Records](#list-records).
+
+## Count Records
+
+This path returns the number of emergency texts by service and outcome. It is not an audit event.
+
+| Method | Path                             |
+| ------ | -------------------------------- |
+| GET    | `/api/v1/emergency/texts/counts` |
+
+### Query Parameters
+
+| Parameter | Description |
+| --------- | ----------- |
+| `start` | RFC 3339 time: received at or after `start`. |
+
+### Response Fields
+
+| Field | Type | Description |
+| ----- | ---- | ----------- |
+| `items` | array | One item for each service and outcome with texts, sorted by service, then outcome. |
+| `items[].service` | string | The service's name, as at receipt. |
+| `items[].outcome` | string | `pending`, `delivered`, `bounced` or `failed`. |
+| `items[].count` | int | Number of texts. |
+
+### Sample Response
+
+```json
+{
+    "result": {
+        "items": [
+            { "service": "text-to-911", "outcome": "pending", "count": 1 },
+            { "service": "text-to-911", "outcome": "delivered", "count": 12 }
+        ]
+    }
+}
+```

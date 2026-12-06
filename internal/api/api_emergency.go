@@ -27,6 +27,7 @@ type EmergencyStore interface {
 	SuspendEmergencyService(ctx context.Context, id int64, by, reason string, at time.Time) error
 	ResumeEmergencyService(ctx context.Context, id int64) error
 	ListEmergencyTexts(ctx context.Context, f db.EmergencyTextFilter, before int64, limit int) ([]db.EmergencyText, error)
+	CountEmergencyTexts(ctx context.Context, since time.Time) ([]db.EmergencyCount, error)
 	GetEmergencyText(ctx context.Context, id int64) (db.EmergencyText, error)
 	ReceivingESMEs(ctx context.Context) (map[int64]bool, error)
 	EmergencyServicesUsing(ctx context.Context, esmeID int64) ([]string, error)
@@ -555,6 +556,38 @@ func ListEmergencyTexts(a *auth) http.Handler {
 
 		p, _ := PrincipalFrom(r.Context())
 		a.audit(r, "read_emergency_texts", p.Email, fmt.Sprintf("%d emergency text records read", len(resp.Items)))
+
+		writeResponse(w, r, resp, http.StatusOK, cfg.Logger)
+	})
+}
+
+type EmergencyTextCount struct {
+	Service string `json:"service"`
+	Outcome string `json:"outcome"`
+	Count   int    `json:"count"`
+}
+
+type EmergencyTextCounts struct {
+	Items []EmergencyTextCount `json:"items"`
+}
+
+func CountEmergencyTexts(cfg Config) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start, ok := timeParam(w, r, r.URL.Query().Get("start"), "start", cfg)
+		if !ok {
+			return
+		}
+
+		counts, err := cfg.Emergency.CountEmergencyTexts(r.Context(), start)
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "Failed to count emergency texts", err, cfg.Logger)
+			return
+		}
+
+		resp := EmergencyTextCounts{Items: make([]EmergencyTextCount, 0, len(counts))}
+		for _, c := range counts {
+			resp.Items = append(resp.Items, EmergencyTextCount{Service: c.ServiceName, Outcome: string(c.Outcome), Count: c.Count})
+		}
 
 		writeResponse(w, r, resp, http.StatusOK, cfg.Logger)
 	})

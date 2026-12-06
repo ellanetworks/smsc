@@ -1,27 +1,22 @@
 import type { ReactNode } from "react";
 import {
+  Alert,
+  AlertTitle,
   Box,
   Card,
   type CardProps,
   CardActionArea,
   CardContent,
   CardHeader,
-  Chip,
   Skeleton,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
   Tooltip,
   Typography,
 } from "@mui/material";
 import Grid from "@mui/material/Grid";
 import { useQuery } from "@tanstack/react-query";
-import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { Link as RouterLink } from "react-router-dom";
 import PageHeader from "@/components/PageHeader";
-import { MessageStatusChip, messageStatusColors } from "@/components/chips";
+import { messageStatusColors, messageStatusLabel } from "@/components/chips";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   type ClusterHealth,
@@ -34,11 +29,18 @@ import {
   hssPeers,
   listPeers,
 } from "@/queries/diameter";
+import {
+  type EmergencyService,
+  type EmergencyTextCount,
+  getEmergencyTextCounts,
+  listEmergencyServices,
+} from "@/queries/emergency";
 import { getMessageCounts, type MessageStatus } from "@/queries/messages";
 import { getMetrics, sumOf } from "@/queries/metrics";
 import { getOIDCLogin } from "@/queries/oidc";
 import { getOperator } from "@/queries/operator";
 import { type ESME, listESMEs } from "@/queries/smpp";
+import { getReadiness, getStatus } from "@/queries/status";
 import { formatDateTime } from "@/utils/dates";
 
 export const DASHBOARD_REFRESH_MS = 5000;
@@ -47,12 +49,32 @@ export const COUNTS_REFRESH_MS = 30_000;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+const STATUSES: MessageStatus[] = [
+  "pending",
+  "delivered",
+  "delegated",
+  "failed",
+  "expired",
+  "replaced",
+];
+
 const ALWAYS_SHOWN: MessageStatus[] = [
   "delivered",
   "pending",
   "failed",
   "expired",
 ];
+
+const STATUS_HINTS: Record<MessageStatus, string> = {
+  delivered: "A serving node took it, or the ESME acknowledged it.",
+  pending: "Not yet delivered, within its validity period.",
+  delegated: "Waiting for the ESME with a matching route to take it.",
+  failed:
+    "Not delivered, and not retried: for example, the recipient is unknown or the ESME rejected it.",
+  expired: "Its validity period ended before its delivery.",
+  replaced:
+    "Replaced by a later message of the same replace type before its delivery.",
+};
 
 const nf = new Intl.NumberFormat();
 
@@ -72,6 +94,16 @@ const formatBytes = (bytes: number): string => {
   return `${sizeFormat.format(n)} ${BYTE_UNITS[i]}`;
 };
 
+export const formatUptime = (seconds: number): string => {
+  const s = Math.max(0, Math.floor(seconds));
+  const days = Math.floor(s / 86_400);
+  const hours = Math.floor((s % 86_400) / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  if (days > 0) return `${days} d ${hours} h`;
+  if (hours > 0) return `${hours} h ${minutes} min`;
+  return `${minutes} min`;
+};
+
 const lastDayLink = (status?: MessageStatus) =>
   `/messages?${status ? `status=${status}&` : ""}range=24h`;
 
@@ -88,8 +120,6 @@ const titleLinkSx = {
   "&:hover": { textDecoration: "underline" },
 };
 
-const headSx = { fontWeight: 600, whiteSpace: "nowrap" };
-
 interface PanelProps extends Omit<CardProps, "title"> {
   title: string;
   to?: string;
@@ -97,6 +127,7 @@ interface PanelProps extends Omit<CardProps, "title"> {
   error?: boolean;
   minHeight?: number;
   alignTop?: boolean;
+  action?: ReactNode;
   children?: ReactNode;
 }
 
@@ -105,8 +136,9 @@ function Panel({
   to,
   loading,
   error,
-  minHeight = 160,
+  minHeight = 104,
   alignTop,
+  action,
   children,
   ...cardProps
 }: PanelProps) {
@@ -131,6 +163,7 @@ function Panel({
             title
           )
         }
+        action={action}
         slotProps={{ title: { component: "h3" } }}
         sx={headerSx}
       />
@@ -214,6 +247,191 @@ function KpiCard({ title, hint, value, caption, to, ...state }: KpiCardProps) {
   );
 }
 
+function Stat({
+  label,
+  value,
+  hint,
+  color,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  color?: "warning.main" | "error.main";
+}) {
+  const stat = (
+    <Box sx={{ textAlign: "center" }} tabIndex={hint ? 0 : undefined}>
+      <Typography variant="h4" sx={{ color }}>
+        {value}
+      </Typography>
+      <Typography variant="body2" color="textSecondary">
+        {label}
+      </Typography>
+    </Box>
+  );
+  return hint ? (
+    <Tooltip title={hint} arrow describeChild>
+      {stat}
+    </Tooltip>
+  ) : (
+    stat
+  );
+}
+
+function Stats({ children }: { children: ReactNode }) {
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        justifyContent: "space-around",
+        flexWrap: "wrap",
+        gap: 2,
+        width: "100%",
+      }}
+    >
+      {children}
+    </Box>
+  );
+}
+
+function HeaderNote({ children }: { children: ReactNode }) {
+  return (
+    <Typography variant="body2" color="textSecondary">
+      {children}
+    </Typography>
+  );
+}
+
+const ready = (s: EmergencyService) =>
+  !s.suspension && s.esmes.some((e) => e.bound);
+
+function emergencyHealth(
+  services: EmergencyService[],
+  texts: EmergencyTextCount[],
+) {
+  const readyCount = services.filter(ready).length;
+  const notReady = services
+    .filter((s) => !ready(s))
+    .map((s) => `${s.name} (${s.suspension ? "suspended" : "no ESME bound"})`);
+  const sum = (outcome?: EmergencyTextCount["outcome"]) =>
+    texts
+      .filter((t) => !outcome || t.outcome === outcome)
+      .reduce((n, t) => n + t.count, 0);
+  const failed = sum("failed");
+  const bounced = sum("bounced");
+  return {
+    ratio: `${readyCount}/${services.length}`,
+    ratioColor:
+      readyCount === services.length
+        ? undefined
+        : readyCount === 0
+          ? ("error.main" as const)
+          : ("warning.main" as const),
+    readyHint:
+      notReady.length === 0
+        ? "Services that are not suspended and have a bound ESME, out of all services."
+        : `Not ready: ${notReady.join(", ")}.`,
+    texts: sum(),
+    notDelivered: failed + bounced,
+    notDeliveredHint: `Emergency texts that did not reach an ESME in the last 24 hours: ${nf.format(bounced)} bounced back to the phone, ${nf.format(failed)} failed.`,
+  };
+}
+
+const segmentColor = (status: MessageStatus) => {
+  const color = messageStatusColors[status];
+  return color === "default" ? "grey.500" : `${color}.main`;
+};
+
+const share = (messages: number, total: number) =>
+  total ? Math.round((100 * messages) / total) : 0;
+
+function StatusBreakdown({
+  counts,
+  total,
+}: {
+  counts: { status: MessageStatus; messages: number }[];
+  total: number;
+}) {
+  const describe = (c: { status: MessageStatus; messages: number }) =>
+    `${messageStatusLabel(c.status)}: ${nf.format(c.messages)} (${share(c.messages, total)}%)`;
+  return (
+    <Box sx={{ width: "100%" }}>
+      <Box
+        aria-hidden
+        sx={{
+          display: "flex",
+          gap: "2px",
+          height: 8,
+          borderRadius: 4,
+          overflow: "hidden",
+          bgcolor: "action.hover",
+          mb: 2,
+        }}
+      >
+        {counts
+          .filter((c) => c.messages > 0)
+          .map((c) => (
+            <Tooltip key={c.status} title={describe(c)} arrow>
+              <Box
+                sx={{
+                  flexGrow: c.messages,
+                  flexBasis: 0,
+                  bgcolor: segmentColor(c.status),
+                }}
+              />
+            </Tooltip>
+          ))}
+      </Box>
+      <Box
+        component="ul"
+        aria-label="Messages in the last 24 hours"
+        sx={{
+          m: 0,
+          p: 0,
+          listStyle: "none",
+          display: "flex",
+          flexWrap: "wrap",
+          columnGap: 3,
+          rowGap: 1,
+        }}
+      >
+        {counts.map((c) => (
+          <li key={c.status}>
+            <Tooltip title={STATUS_HINTS[c.status]} arrow describeChild>
+              <Box
+                component={RouterLink}
+                to={lastDayLink(c.status)}
+                aria-label={describe(c)}
+                sx={{
+                  ...titleLinkSx,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 1,
+                }}
+              >
+                <Box
+                  aria-hidden
+                  sx={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: "50%",
+                    bgcolor: segmentColor(c.status),
+                  }}
+                />
+                <Typography variant="body2" color="textSecondary">
+                  {messageStatusLabel(c.status)}
+                </Typography>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                  {nf.format(c.messages)}
+                </Typography>
+              </Box>
+            </Tooltip>
+          </li>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
 function Section({
   title,
   first,
@@ -225,7 +443,7 @@ function Section({
 }) {
   return (
     <Box component="section" aria-label={title}>
-      <Typography variant="h5" component="h2" sx={{ mt: first ? 0 : 4, mb: 2 }}>
+      <Typography variant="h5" component="h2" sx={{ mt: first ? 0 : 3, mb: 2 }}>
         {title}
       </Typography>
       <Grid container spacing={4} sx={{ alignItems: "stretch" }}>
@@ -235,20 +453,51 @@ function Section({
   );
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function SystemItem({
+  label,
+  hint,
+  loading,
+  children,
+}: {
+  label: string;
+  hint: string;
+  loading?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <Box>
-      <Typography variant="body2" color="textSecondary">
-        {label}
-      </Typography>
-      <Typography variant="body1" sx={{ overflowWrap: "anywhere" }}>
-        {children}
-      </Typography>
-    </Box>
+    <Tooltip title={hint} arrow describeChild>
+      <Grid size={{ xs: 6, sm: 4, md: "grow" }} tabIndex={0}>
+        <Typography component="dt" variant="body2" color="textSecondary">
+          {label}
+        </Typography>
+        <Typography
+          component="dd"
+          variant="body1"
+          sx={{ m: 0, overflowWrap: "anywhere" }}
+        >
+          {loading ? <Skeleton width={80} /> : children}
+        </Typography>
+      </Grid>
+    </Tooltip>
   );
 }
 
-const QUARTER = { xs: 12, sm: 6, md: 3 };
+const ENCRYPTION_KEYS: Record<string, { label: string; hint: string }> = {
+  file: {
+    label: "File",
+    hint: "A key file protects the stored message content and secrets.",
+  },
+  pkcs11: {
+    label: "HSM",
+    hint: "A key on an HSM protects the stored message content and secrets. The key never leaves the HSM.",
+  },
+};
+
+const TILE = { xs: 12, sm: "grow" } as const;
+
+const HALF = { xs: 12, md: "grow" } as const;
+
+const lastDayStart = () => new Date(Date.now() - DAY_MS).toISOString();
 
 const SINGLE_NODE_HINT =
   "A single node. Add nodes to keep the SMSC working when one fails.";
@@ -266,12 +515,19 @@ function clusterHealth(health?: ClusterHealth): {
   value: ReactNode;
 } {
   if (!health || health.state === "unknown") {
-    return { hint: HA_HINTS.unknown, value: <Chip label="Unknown" /> };
+    return {
+      hint: HA_HINTS.unknown,
+      value: (
+        <Typography variant="h4" color="textSecondary">
+          Unknown
+        </Typography>
+      ),
+    };
   }
   if (health.state === "no_leader") {
     return {
       hint: HA_HINTS.no_leader,
-      value: <Chip label="No leader" color="error" />,
+      value: <Ratio value="No leader" color="error.main" />,
     };
   }
   const single = health.state === "healthy" && health.total_voters === 1;
@@ -352,8 +608,8 @@ function esmesHealth(esmes: ESME[]): {
 
 export default function Dashboard() {
   const auth = useAuth();
-  const navigate = useNavigate();
 
+  const smscStatus = useQuery({ queryKey: ["status"], queryFn: getStatus });
   const operator = useQuery({ queryKey: ["operator"], queryFn: getOperator });
   const sso = useQuery({ queryKey: ["oidcLogin"], queryFn: getOIDCLogin });
   const diameter = useQuery({
@@ -373,9 +629,25 @@ export default function Dashboard() {
   });
   const counts = useQuery({
     queryKey: ["messages", "counts", "lastDay"],
-    queryFn: () =>
-      getMessageCounts({ start: new Date(Date.now() - DAY_MS).toISOString() }),
+    queryFn: () => getMessageCounts({ start: lastDayStart() }),
     refetchInterval: COUNTS_REFRESH_MS,
+  });
+  const emergencyServices = useQuery({
+    queryKey: ["emergency", "services"],
+    queryFn: listEmergencyServices,
+    refetchInterval: DASHBOARD_REFRESH_MS,
+    enabled: auth.can("emergency:read"),
+  });
+  const emergencyTexts = useQuery({
+    queryKey: ["emergency", "texts", "counts", "lastDay"],
+    queryFn: () => getEmergencyTextCounts(lastDayStart()),
+    refetchInterval: COUNTS_REFRESH_MS,
+    enabled: auth.can("emergency:read"),
+  });
+  const readiness = useQuery({
+    queryKey: ["readiness"],
+    queryFn: getReadiness,
+    refetchInterval: DASHBOARD_REFRESH_MS,
   });
   const cluster = useQuery({
     queryKey: ["cluster-health"],
@@ -420,8 +692,19 @@ export default function Dashboard() {
       ]
     : [];
   const total = byStatus
-    ? Object.values(byStatus).reduce((sum, n) => sum + n, 0)
+    ? STATUSES.reduce((sum, status) => sum + (byStatus[status] ?? 0), 0)
     : 0;
+  const emergency = emergencyHealth(
+    emergencyServices.data ?? [],
+    emergencyTexts.data ?? [],
+  );
+  const failingChecks = readiness.data?.ready
+    ? []
+    : (readiness.data?.checks ?? []).filter((c) => !c.ok);
+  const counted = byStatus ? total - byStatus.replaced : 0;
+  const statusCounts = byStatus
+    ? statuses.map((status) => ({ status, messages: byStatus[status] }))
+    : [];
 
   const failedToLoad = (q: { error: Error | null; data: unknown }) =>
     !!q.error && q.data === undefined;
@@ -434,26 +717,17 @@ export default function Dashboard() {
     <Box component="section" aria-labelledby="dashboard-title">
       <PageHeader id="dashboard-title" title="Dashboard" />
 
+      {failingChecks.length > 0 && (
+        <Alert severity="error" sx={{ mb: 3 }}>
+          <AlertTitle>This node is not ready</AlertTitle>
+          {failingChecks.map((c) => (
+            <div key={c.name}>{c.detail || c.name}</div>
+          ))}
+        </Alert>
+      )}
+
       <Section title="Overview" first>
-        <Grid size={QUARTER}>
-          <Panel
-            title="This SMSC"
-            to="/operator"
-            loading={operator.isPending}
-            error={failedToLoad(operator)}
-            alignTop
-          >
-            <Box sx={{ display: "grid", gap: 2 }}>
-              <Field label="Operator ID (MCC/MNC)">
-                {operator.data && `${operator.data.mcc} / ${operator.data.mnc}`}
-              </Field>
-              <Field label="Service Centre Address">
-                {operator.data?.service_centre_address}
-              </Field>
-            </Box>
-          </Panel>
-        </Grid>
-        <Grid size={QUARTER}>
+        <Grid size={TILE}>
           <KpiCard
             title="Diameter Peers"
             hint={diameterHealth.hint}
@@ -464,7 +738,7 @@ export default function Dashboard() {
             to="/diameter"
           />
         </Grid>
-        <Grid size={QUARTER}>
+        <Grid size={TILE}>
           <KpiCard
             title="SMPP"
             hint={smppHealth.hint}
@@ -476,7 +750,7 @@ export default function Dashboard() {
           />
         </Grid>
         {auth.can("cluster:read") && (
-          <Grid size={QUARTER}>
+          <Grid size={TILE}>
             <KpiCard
               title="High Availability"
               hint={clusterHealth(cluster.data).hint}
@@ -490,187 +764,168 @@ export default function Dashboard() {
       </Section>
 
       <Section title="Messages">
-        <Grid size={{ xs: 12, md: 8 }}>
+        <Grid size={12}>
           <Panel
             title="Last 24 Hours"
             to={lastDayLink()}
             loading={counts.isPending}
             error={failedToLoad(counts)}
-            alignTop
+            action={
+              byStatus && (
+                <HeaderNote>
+                  {`${nf.format(total)} ${total === 1 ? "message" : "messages"}`}
+                </HeaderNote>
+              )
+            }
           >
-            <TableContainer>
-              <Table size="small" aria-label="Messages in the last 24 hours">
-                <TableHead>
-                  <TableRow>
-                    <TableCell sx={headSx}>Status</TableCell>
-                    <TableCell sx={headSx} align="right">
-                      Messages
-                    </TableCell>
-                    <TableCell sx={{ ...headSx, width: "50%" }}>
-                      Share
-                    </TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {byStatus &&
-                    statuses.map((status) => {
-                      const share = total
-                        ? (100 * byStatus[status]) / total
-                        : 0;
-                      const color = messageStatusColors[status];
-                      return (
-                        <TableRow
-                          key={status}
-                          hover
-                          onClick={() => navigate(lastDayLink(status))}
-                          sx={{ cursor: "pointer" }}
-                        >
-                          <TableCell>
-                            <Box
-                              component={RouterLink}
-                              to={lastDayLink(status)}
-                              onClick={(e) => e.stopPropagation()}
-                              sx={{ textDecoration: "none" }}
-                            >
-                              <MessageStatusChip status={status} />
-                            </Box>
-                          </TableCell>
-                          <TableCell align="right">
-                            {nf.format(byStatus[status])}
-                          </TableCell>
-                          <TableCell>
-                            <Box
-                              sx={{
-                                display: "flex",
-                                alignItems: "center",
-                                gap: 1,
-                              }}
-                            >
-                              <Box
-                                aria-hidden
-                                sx={{
-                                  flexGrow: 1,
-                                  height: 8,
-                                  borderRadius: 4,
-                                  bgcolor: "action.hover",
-                                  overflow: "hidden",
-                                }}
-                              >
-                                <Box
-                                  sx={{
-                                    width: `${share}%`,
-                                    height: "100%",
-                                    bgcolor:
-                                      color === "default"
-                                        ? "grey.500"
-                                        : `${color}.main`,
-                                  }}
-                                />
-                              </Box>
-                              <Typography
-                                variant="body2"
-                                color="textSecondary"
-                                sx={{ minWidth: 40, textAlign: "right" }}
-                              >
-                                {Math.round(share)}%
-                              </Typography>
-                            </Box>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  <TableRow>
-                    <TableCell sx={{ fontWeight: 600 }}>Total</TableCell>
-                    <TableCell align="right" sx={{ fontWeight: 600 }}>
-                      {nf.format(total)}
-                    </TableCell>
-                    <TableCell />
-                  </TableRow>
-                </TableBody>
-              </Table>
-            </TableContainer>
+            <Box sx={{ width: "100%" }}>
+              <Tooltip
+                title="Delivered messages out of all the messages of the last 24 hours, replaced messages excluded."
+                arrow
+                describeChild
+              >
+                <Typography
+                  variant="h5"
+                  component="p"
+                  tabIndex={0}
+                  sx={{ mb: 1.5, width: "fit-content" }}
+                >
+                  {counted
+                    ? `${share(byStatus?.delivered ?? 0, counted)}% delivered`
+                    : "No messages"}
+                </Typography>
+              </Tooltip>
+              <StatusBreakdown counts={statusCounts} total={total} />
+            </Box>
           </Panel>
         </Grid>
-        <Grid size={{ xs: 12, md: 4 }}>
+        <Grid size={HALF}>
           <Tooltip
             title="Due: being delivered now; a growing number means delivery is falling behind. Waiting: held for a retry or until the phone is reachable."
             arrow
             describeChild
           >
             <Panel title="Delivery Queue" tabIndex={0} {...metricCard}>
-              <Box
-                sx={{
-                  display: "flex",
-                  justifyContent: "space-around",
-                  width: "100%",
-                  textAlign: "center",
-                }}
-              >
-                <Box>
-                  <Typography variant="h4">{nf.format(due ?? 0)}</Typography>
-                  <Typography variant="body2" color="textSecondary">
-                    Due
-                  </Typography>
-                </Box>
-                <Box>
-                  <Typography variant="h4">
-                    {nf.format(waiting ?? 0)}
-                  </Typography>
-                  <Typography variant="body2" color="textSecondary">
-                    Waiting
-                  </Typography>
-                </Box>
-              </Box>
+              <Stats>
+                <Stat label="Due" value={nf.format(due ?? 0)} />
+                <Stat label="Waiting" value={nf.format(waiting ?? 0)} />
+              </Stats>
             </Panel>
           </Tooltip>
         </Grid>
+        {auth.can("emergency:read") && (
+          <Grid size={HALF}>
+            <Panel
+              title="Emergency Texts"
+              to="/emergency"
+              loading={emergencyServices.isPending || emergencyTexts.isPending}
+              error={
+                failedToLoad(emergencyServices) || failedToLoad(emergencyTexts)
+              }
+            >
+              {emergencyServices.data?.length === 0 ? (
+                <Typography variant="body2" color="textSecondary">
+                  No emergency services
+                </Typography>
+              ) : (
+                <Stats>
+                  <Stat
+                    label="Services Ready"
+                    hint={emergency.readyHint}
+                    value={emergency.ratio}
+                    color={emergency.ratioColor}
+                  />
+                  <Stat
+                    label="Texts, 24 h"
+                    hint="Emergency texts received in the last 24 hours."
+                    value={nf.format(emergency.texts)}
+                  />
+                  <Stat
+                    label="Not Delivered, 24 h"
+                    hint={emergency.notDeliveredHint}
+                    value={nf.format(emergency.notDelivered)}
+                    color={emergency.notDelivered ? "error.main" : undefined}
+                  />
+                </Stats>
+              )}
+            </Panel>
+          </Grid>
+        )}
       </Section>
 
       <Section title="System">
-        <Grid size={QUARTER}>
-          <KpiCard
-            title="Process Memory"
-            hint="RAM used by the SMSC process (resident set size): what the operating system and a container memory limit count."
-            {...metricCard}
-            value={memory === undefined ? "N/A" : formatBytes(memory)}
-          />
-        </Grid>
-        <Grid size={QUARTER}>
-          <KpiCard
-            title="Database Size"
-            hint="Size of the database on disk, its write-ahead log included."
-            {...metricCard}
-            value={database === undefined ? "N/A" : formatBytes(database)}
-          />
-        </Grid>
-        <Grid size={QUARTER}>
-          <KpiCard
-            title="Single Sign-On"
-            hint="Whether users can log in with your identity provider over OpenID Connect."
-            loading={sso.isPending}
-            error={failedToLoad(sso)}
-            value={
-              sso.data?.enabled ? (
-                <Chip label="On" color="success" />
-              ) : (
-                <Chip label="Off" />
-              )
-            }
-            caption={sso.data?.enabled ? sso.data.display_name : undefined}
-            to={auth.can("oidc:read") ? "/single-sign-on" : undefined}
-          />
-        </Grid>
-        <Grid size={QUARTER}>
-          <KpiCard
-            title="Up Since"
-            hint="Time when the SMSC process was started."
-            {...metricCard}
-            value={
-              startedAt === undefined
-                ? "N/A"
-                : formatDateTime(new Date(startedAt * 1000).toISOString())
-            }
-          />
+        <Grid size={12}>
+          <Card sx={{ borderRadius: 3, boxShadow: 2, p: 2 }}>
+            <Grid container spacing={2} component="dl" sx={{ m: 0 }}>
+              <SystemItem
+                label="Operator ID"
+                hint="MCC and MNC of the operator of this SMSC."
+                loading={operator.isPending}
+              >
+                {operator.data
+                  ? `${operator.data.mcc} / ${operator.data.mnc}`
+                  : "N/A"}
+              </SystemItem>
+              <SystemItem
+                label="Service Centre Address"
+                hint="Number of the SMSC that phones have as SMSC number."
+                loading={operator.isPending}
+              >
+                {operator.data?.service_centre_address ?? "N/A"}
+              </SystemItem>
+              <SystemItem
+                label="Encryption Key"
+                hint={
+                  ENCRYPTION_KEYS[smscStatus.data?.encryption_key ?? ""]
+                    ?.hint ?? "Where the encryption key of this SMSC is."
+                }
+                loading={smscStatus.isPending}
+              >
+                {ENCRYPTION_KEYS[smscStatus.data?.encryption_key ?? ""]
+                  ?.label ?? "N/A"}
+              </SystemItem>
+              <SystemItem
+                label="Uptime"
+                hint={
+                  startedAt === undefined
+                    ? "Time since the SMSC process was started."
+                    : `Started ${formatDateTime(new Date(startedAt * 1000).toISOString())}.`
+                }
+                loading={metrics.isPending}
+              >
+                {startedAt === undefined
+                  ? "N/A"
+                  : formatUptime(metrics.dataUpdatedAt / 1000 - startedAt)}
+              </SystemItem>
+              <SystemItem
+                label="Process Memory"
+                hint="RAM used by the SMSC process (resident set size): what the operating system and a container memory limit count."
+                loading={metrics.isPending}
+              >
+                {memory === undefined ? "N/A" : formatBytes(memory)}
+              </SystemItem>
+              <SystemItem
+                label="Database Size"
+                hint="Size of the database on disk, its write-ahead log included."
+                loading={metrics.isPending}
+              >
+                {database === undefined ? "N/A" : formatBytes(database)}
+              </SystemItem>
+              <SystemItem
+                label="Single Sign-On"
+                hint="Whether users can log in with your identity provider over OpenID Connect."
+                loading={sso.isPending}
+              >
+                {!sso.data
+                  ? "N/A"
+                  : !sso.data.enabled
+                    ? "Off"
+                    : sso.data.display_name
+                      ? `On · ${sso.data.display_name}`
+                      : "On"}
+              </SystemItem>
+            </Grid>
+          </Card>
         </Grid>
       </Section>
     </Box>

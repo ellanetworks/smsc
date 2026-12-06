@@ -18,6 +18,7 @@ type Status struct {
 	DiameterHost  string            `json:"diameter_host"`
 	Generated     bool              `json:"label_generated"`
 	Formation     cluster.Formation `json:"formation"`
+	EncryptionKey string            `json:"encryption_key"`
 }
 
 func GetStatus(cfg Config) http.Handler {
@@ -31,7 +32,7 @@ func GetStatus(cfg Config) http.Handler {
 		v := version.Get()
 		st := Status{
 			Version: v.Version, Revision: v.Revision, Initialized: n > 0,
-			Clustered: cfg.Cluster != nil && cfg.Cluster.Clustered(),
+			Clustered: cfg.Cluster != nil && cfg.Cluster.Clustered(), EncryptionKey: cfg.EncryptionKey,
 		}
 
 		if cfg.Cluster != nil {

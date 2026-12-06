@@ -64,10 +64,25 @@ process_start_time_seconds 1.7e+09
 
 type Route = (url: URL) => Response;
 
+const emergencyService = (
+  name: string,
+  bound: boolean,
+  suspension: unknown,
+) => ({
+  name,
+  aml: false,
+  numbers: ["911"],
+  esmes: [{ system_id: "tcc", bound }],
+  bounce_back: "Call 911.",
+  suspension,
+  created_at: "2026-09-30T12:05:18.843Z",
+});
+
 const serve = ({
   replaced = 0,
   sso = { enabled: false } as { enabled: boolean; display_name?: string },
   routes = {} as Record<string, Route>,
+  encryptionKey = "file" as string | null,
 } = {}) => {
   const counts: URL[] = [];
   vi.stubGlobal(
@@ -88,6 +103,14 @@ const serve = ({
             },
           }),
         "/api/v1/auth/oidc": () => json(200, { result: sso }),
+        "/api/v1/status": () =>
+          json(200, {
+            result: {
+              version: "v0.1.4",
+              initialized: true,
+              encryption_key: encryptionKey,
+            },
+          }),
         "/api/v1/diameter": () => json(200, { result: diameter }),
         "/api/v1/esmes": () =>
           json(200, {
@@ -102,6 +125,7 @@ const serve = ({
             result: {
               pending: 10,
               delivered: 80,
+              delegated: 0,
               failed: 6,
               expired: 4,
               replaced,
@@ -109,6 +133,28 @@ const serve = ({
           });
         },
         "/api/v1/diameter/peers": () => json(200, { result: { items: [] } }),
+        "/api/v1/emergency/services": () =>
+          json(200, {
+            result: {
+              items: [
+                emergencyService("text-to-911", true, null),
+                emergencyService("aml", false, null),
+              ],
+            },
+          }),
+        "/api/v1/emergency/texts/counts": () =>
+          json(200, {
+            result: {
+              items: [
+                { service: "text-to-911", outcome: "delivered", count: 5 },
+                { service: "text-to-911", outcome: "bounced", count: 1 },
+              ],
+            },
+          }),
+        "/api/v1/readyz": () =>
+          json(200, {
+            result: { ready: true, checks: [{ name: "database", ok: true }] },
+          }),
         ...routes,
       }),
     ),
@@ -137,17 +183,28 @@ const render = (auth = authFor("admin@example.com", RoleID.Admin)) =>
     auth,
   );
 
-const rows = (table: string) =>
-  within(screen.getByRole("table", { name: table }))
-    .getAllByRole("row")
-    .slice(1)
-    .map((row) =>
-      within(row)
-        .getAllByRole("cell")
-        .map((c) => c.textContent),
-    );
+const systemItem = async (label: string) => {
+  const system = await screen.findByRole("region", { name: "System" });
+  const dt = await within(system).findByText(label, { selector: "dt" });
+  return dt.parentElement as HTMLElement;
+};
 
-const LAST_DAY = "Messages in the last 24 hours";
+const systemValue = async (label: string) => {
+  const item = await systemItem(label);
+  await waitFor(() =>
+    expect(item.querySelector(".MuiSkeleton-root")).not.toBeInTheDocument(),
+  );
+  return item.querySelector("dd")?.textContent;
+};
+
+const legend = async () => {
+  const list = await screen.findByRole("list", {
+    name: "Messages in the last 24 hours",
+  });
+  return within(list)
+    .getAllByRole("link")
+    .map((link) => link.getAttribute("aria-label"));
+};
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -165,17 +222,27 @@ describe("Dashboard", () => {
 
     await within(card("Diameter Peers")).findByText("1/2");
     expect(titles("Overview")).toEqual([
-      "This SMSC",
       "Diameter Peers",
       "SMPP",
       "High Availability",
     ]);
-    expect(titles("Messages")).toEqual(["Last 24 Hours", "Delivery Queue"]);
-    expect(titles("System")).toEqual([
+    expect(titles("Messages")).toEqual([
+      "Last 24 Hours",
+      "Delivery Queue",
+      "Emergency Texts",
+    ]);
+    expect(
+      within(screen.getByRole("region", { name: "System" }))
+        .getAllByRole("term")
+        .map((dt) => dt.textContent),
+    ).toEqual([
+      "Operator ID",
+      "Service Centre Address",
+      "Encryption Key",
+      "Uptime",
       "Process Memory",
       "Database Size",
       "Single Sign-On",
-      "Up Since",
     ]);
   });
 
@@ -183,10 +250,9 @@ describe("Dashboard", () => {
     serve();
     render();
 
-    expect(
-      await within(card("This SMSC")).findByText("001 / 01"),
-    ).toBeInTheDocument();
-    expect(card("This SMSC")).toHaveTextContent("+15550000000");
+    expect(await systemValue("Operator ID")).toBe("001 / 01");
+    expect(await systemValue("Service Centre Address")).toBe("+15550000000");
+    expect(await systemValue("Encryption Key")).toBe("File");
   });
 
   it("counts the open Diameter peers and says whether the HSS is open", async () => {
@@ -238,14 +304,14 @@ describe("Dashboard", () => {
     const before = Date.now();
     render();
 
-    await screen.findByRole("table", { name: LAST_DAY });
-    expect(rows(LAST_DAY).map((r) => r.slice(0, 3))).toEqual([
-      ["Delivered", "80", "80%"],
-      ["Pending", "10", "10%"],
-      ["Failed", "6", "6%"],
-      ["Expired", "4", "4%"],
-      ["Total", "100", ""],
+    expect(await legend()).toEqual([
+      "Delivered: 80 (80%)",
+      "Pending: 10 (10%)",
+      "Failed: 6 (6%)",
+      "Expired: 4 (4%)",
     ]);
+    expect(screen.getByText("80% delivered")).toBeInTheDocument();
+    expect(card("Last 24 Hours")).toHaveTextContent("100 messages");
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
     const start = Date.parse(counts[0].searchParams.get("start") ?? "");
     expect(before - start).toBeGreaterThan(24 * 60 * 60_000 - 1000);
@@ -256,18 +322,16 @@ describe("Dashboard", () => {
     serve({ replaced: 5 });
     render();
 
-    await screen.findByRole("table", { name: LAST_DAY });
-    expect(rows(LAST_DAY)[4].slice(0, 2)).toEqual(["Replaced", "5"]);
+    expect((await legend()).at(-1)).toBe("Replaced: 5 (5%)");
+    expect(screen.getByText("80% delivered")).toBeInTheDocument();
   });
 
   it("opens the messages of a status in the last 24 hours", async () => {
     serve();
     render();
 
-    await screen.findByRole("table", { name: LAST_DAY });
-    fireEvent.click(
-      within(screen.getByRole("table", { name: LAST_DAY })).getByText("6"),
-    );
+    await legend();
+    fireEvent.click(screen.getByRole("link", { name: "Failed: 6 (6%)" }));
 
     expect(
       await screen.findByText("At /messages?status=failed&range=24h"),
@@ -282,31 +346,16 @@ describe("Dashboard", () => {
       await within(card("Delivery Queue")).findByText("3"),
     ).toBeInTheDocument();
     expect(within(card("Delivery Queue")).getByText("42")).toBeInTheDocument();
-    expect(card("Process Memory")).toHaveTextContent("35 MiB");
-    expect(card("Database Size")).toHaveTextContent("1.5 MiB");
-    expect(
-      await within(card("Single Sign-On")).findByText("Off"),
-    ).toBeInTheDocument();
+    expect(await systemValue("Process Memory")).toBe("35 MiB");
+    expect(await systemValue("Database Size")).toBe("1.5 MiB");
+    expect(await systemValue("Single Sign-On")).toBe("Off");
   });
 
   it("names the identity provider when single sign-on is on", async () => {
     serve({ sso: { enabled: true, display_name: "Okta" } });
     render();
 
-    expect(
-      await within(card("Single Sign-On")).findByText("On"),
-    ).toBeInTheDocument();
-    expect(card("Single Sign-On")).toHaveTextContent("Okta");
-  });
-
-  it("opens Single Sign-On only for those who can read it", async () => {
-    serve();
-    render(authFor("ro@example.com", RoleID.ReadOnly));
-
-    await within(card("Single Sign-On")).findByText("Off");
-    fireEvent.click(card("Single Sign-On"));
-
-    expect(screen.queryByText(/^At /)).not.toBeInTheDocument();
+    expect(await systemValue("Single Sign-On")).toBe("On · Okta");
   });
 
   it("links the card titles to their pages", async () => {
@@ -320,10 +369,6 @@ describe("Dashboard", () => {
     expect(screen.getByRole("link", { name: /SMPP/ })).toHaveAttribute(
       "href",
       "/smpp",
-    );
-    expect(screen.getByRole("link", { name: "This SMSC" })).toHaveAttribute(
-      "href",
-      "/operator",
     );
     expect(screen.getByRole("link", { name: "Last 24 Hours" })).toHaveAttribute(
       "href",
@@ -395,7 +440,7 @@ describe("Dashboard", () => {
     expect(await within(card("SMPP")).findByText("None")).toBeInTheDocument();
   });
 
-  it("shows no share when there are no messages", async () => {
+  it("says when there are no messages", async () => {
     serve({
       routes: {
         "/api/v1/messages/counts": () =>
@@ -412,14 +457,13 @@ describe("Dashboard", () => {
     });
     render();
 
-    await screen.findByRole("table", { name: LAST_DAY });
-    expect(rows(LAST_DAY).map((r) => r.slice(0, 3))).toEqual([
-      ["Delivered", "0", "0%"],
-      ["Pending", "0", "0%"],
-      ["Failed", "0", "0%"],
-      ["Expired", "0", "0%"],
-      ["Total", "0", ""],
+    expect(await legend()).toEqual([
+      "Delivered: 0 (0%)",
+      "Pending: 0 (0%)",
+      "Failed: 0 (0%)",
+      "Expired: 0 (0%)",
     ]);
+    expect(screen.getByText("No messages")).toBeInTheDocument();
   });
 
   it("says when a card fails to load", async () => {
@@ -437,70 +481,44 @@ describe("Dashboard", () => {
     expect(
       await within(card("Delivery Queue")).findByText("Failed to load data."),
     ).toBeInTheDocument();
-    expect(
-      within(card("Process Memory")).getByText("Failed to load data."),
-    ).toBeInTheDocument();
+    expect(await systemValue("Process Memory")).toBe("N/A");
   });
 
   it("shows N/A for metrics the SMSC does not report", async () => {
     serve({ routes: { "/api/v1/metrics": () => new Response("") } });
     render();
 
-    expect(
-      await within(card("Process Memory")).findByText("N/A"),
-    ).toBeInTheDocument();
-    expect(within(card("Database Size")).getByText("N/A")).toBeInTheDocument();
-    expect(within(card("Up Since")).getByText("N/A")).toBeInTheDocument();
+    expect(await systemValue("Process Memory")).toBe("N/A");
+    expect(await systemValue("Database Size")).toBe("N/A");
+    expect(await systemValue("Uptime")).toBe("N/A");
   });
 
   it("shows when the SMSC started", async () => {
     serve();
     render();
 
-    expect(
-      await within(card("Up Since")).findByText(
-        formatDateTime(new Date(1.7e12).toISOString()),
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("opens Single Sign-On for an Admin", async () => {
-    serve();
-    render();
-
-    await within(card("Single Sign-On")).findByText("Off");
-    fireEvent.click(screen.getByRole("link", { name: /Single Sign-On/ }));
-
-    expect(await screen.findByText("At /single-sign-on")).toBeInTheDocument();
-  });
-
-  it("opens the messages of a status from its chip", async () => {
-    serve();
-    render();
-
-    await screen.findByRole("table", { name: LAST_DAY });
-    fireEvent.click(screen.getByRole("link", { name: "Expired" }));
-
-    expect(
-      await screen.findByText("At /messages?status=expired&range=24h"),
-    ).toBeInTheDocument();
+    expect(await systemValue("Uptime")).toMatch(/^\d+ d \d+ h$/);
+    const uptime = await systemItem("Uptime");
+    fireEvent.mouseOver(uptime);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      `Started ${formatDateTime(new Date(1.7e12).toISOString())}.`,
+    );
   });
 
   it("describes the cards to assistive technologies", async () => {
     serve();
     render();
 
-    await within(card("Process Memory")).findByText("35 MiB");
-    expect(card("Process Memory")).toHaveAttribute("tabindex", "0");
-    expect(card("Process Memory")).not.toHaveAttribute("aria-label");
-    fireEvent.mouseOver(card("Process Memory"));
+    expect(await systemValue("Process Memory")).toBe("35 MiB");
+    const memory = await systemItem("Process Memory");
+    expect(memory).toHaveAttribute("tabindex", "0");
+    expect(memory).not.toHaveAttribute("aria-label");
+    fireEvent.mouseOver(memory);
 
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "resident set size",
     );
-    expect(card("Process Memory")).toHaveAccessibleDescription(
-      /resident set size/,
-    );
+    expect(memory).toHaveAccessibleDescription(/resident set size/);
   });
 
   it("shows the healthy voters of the cluster", async () => {
@@ -555,9 +573,10 @@ describe("Dashboard", () => {
     });
     render();
 
-    expect(
-      await within(card("High Availability")).findByText(label),
-    ).toBeInTheDocument();
+    const text = await within(card("High Availability")).findByText(label);
+    expect(getComputedStyle(text).color === ALERT_COLOR).toBe(
+      state === "no_leader",
+    );
   });
 
   it("shows one healthy voter on a standalone node", async () => {
@@ -585,9 +604,121 @@ describe("Dashboard", () => {
     serve();
     render(authFor("ota@example.com", RoleID.Submitter));
 
-    await screen.findByRole("heading", { level: 3, name: "This SMSC" });
+    await screen.findByRole("heading", { level: 3, name: "Diameter Peers" });
     expect(
       screen.queryByRole("heading", { level: 3, name: "High Availability" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows the emergency services ready and the texts of the last 24 hours", async () => {
+    serve();
+    render();
+
+    const ratio = await within(card("Emergency Texts")).findByText("1/2");
+    expect(getComputedStyle(ratio).color).not.toBe(ALERT_COLOR);
+    expect(ratio.parentElement).toHaveAccessibleDescription(
+      "Not ready: aml (no ESME bound).",
+    );
+    expect(card("Emergency Texts")).toHaveTextContent("6Texts, 24 h");
+    const notDelivered = within(card("Emergency Texts")).getByText("1");
+    expect(getComputedStyle(notDelivered).color).toBe(ALERT_COLOR);
+    expect(notDelivered.parentElement).toHaveAccessibleDescription(
+      /1 bounced back to the phone, 0 failed/,
+    );
+  });
+
+  it("names suspended emergency services", async () => {
+    serve({
+      routes: {
+        "/api/v1/emergency/services": () =>
+          json(200, {
+            result: {
+              items: [
+                emergencyService("text-to-911", true, {
+                  at: "2026-09-30T12:05:18.843Z",
+                  by: "admin@example.com",
+                  reason: "PSAP outage",
+                }),
+              ],
+            },
+          }),
+      },
+    });
+    render();
+
+    const ratio = await within(card("Emergency Texts")).findByText("0/1");
+    expect(getComputedStyle(ratio).color).toBe(ALERT_COLOR);
+    expect(ratio.parentElement).toHaveAccessibleDescription(
+      "Not ready: text-to-911 (suspended).",
+    );
+  });
+
+  it("says when there are no emergency services", async () => {
+    serve({
+      routes: {
+        "/api/v1/emergency/services": () =>
+          json(200, { result: { items: [] } }),
+      },
+    });
+    render();
+
+    expect(
+      await within(card("Emergency Texts")).findByText("No emergency services"),
+    ).toBeInTheDocument();
+  });
+
+  it("hides emergency texts from users who cannot read emergency services", async () => {
+    serve();
+    render(authFor("ota@example.com", RoleID.Submitter));
+
+    await screen.findByRole("heading", { level: 3, name: "Last 24 Hours" });
+    expect(
+      screen.queryByRole("heading", { level: 3, name: "Emergency Texts" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says when this node is not ready", async () => {
+    serve({
+      routes: {
+        "/api/v1/readyz": () =>
+          json(503, {
+            result: {
+              ready: false,
+              checks: [
+                { name: "database", ok: true, detail: "" },
+                {
+                  name: "leader",
+                  ok: false,
+                  detail: "no contact with a cluster leader",
+                },
+              ],
+            },
+          }),
+      },
+    });
+    render();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This node is not ready");
+    expect(alert).toHaveTextContent("no contact with a cluster leader");
+  });
+
+  it("shows no alert when this node is ready", async () => {
+    serve();
+    render();
+
+    await within(card("Diameter Peers")).findByText("1/2");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["pkcs11", "HSM"],
+    ["file", "File"],
+    [null, "N/A"],
+  ] as const)("shows the %s encryption key as %s", async (key, label) => {
+    serve({ encryptionKey: key });
+    render();
+
+    expect(await systemValue("Encryption Key")).toBe(label);
   });
 });
