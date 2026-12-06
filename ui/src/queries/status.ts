@@ -1,4 +1,4 @@
-import { apiFetch } from "@/queries/utils";
+import { ApiError, apiFetch } from "@/queries/utils";
 
 export interface Formation {
   state: "forming" | "joining" | "member" | "removed";
@@ -22,3 +22,29 @@ export interface Status {
 
 export const getStatus = (): Promise<Status> =>
   apiFetch<Status>("/api/v1/status");
+
+export interface ReadinessCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface Readiness {
+  ready: boolean;
+  checks: ReadinessCheck[];
+}
+
+export const getReadiness = async (): Promise<Readiness> => {
+  let response: Response;
+  try {
+    response = await fetch("/api/v1/readyz");
+  } catch {
+    throw new ApiError("network", "Cannot reach the server.");
+  }
+  const data = (await response.json().catch(() => undefined)) as
+    { result?: Readiness } | undefined;
+  if (!data?.result) {
+    throw new ApiError("http", "Failed to read readiness.", response.status);
+  }
+  return data.result;
+};

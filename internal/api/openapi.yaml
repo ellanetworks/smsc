@@ -792,6 +792,45 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /api/v1/emergency/texts/counts:
+    get:
+      tags: [Emergency]
+      operationId: countEmergencyTexts
+      summary: Count emergency texts by service and outcome
+      description: Not audited.
+      parameters:
+        - name: start
+          in: query
+          description: Counts the texts received at or after this time.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result]
+                properties:
+                  result:
+                    type: object
+                    required: [items]
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/EmergencyTextCount"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /api/v1/emergency/texts/{id}:
     get:
       tags: [Emergency]
@@ -3071,6 +3110,18 @@ components:
         expired:
           type: integer
         replaced:
+          type: integer
+
+    EmergencyTextCount:
+      type: object
+      required: [service, outcome, count]
+      properties:
+        service:
+          type: string
+        outcome:
+          type: string
+          enum: [pending, delivered, bounced, failed]
+        count:
           type: integer
 
     ListMessagesResponse:

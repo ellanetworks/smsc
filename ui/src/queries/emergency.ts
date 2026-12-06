@@ -125,3 +125,16 @@ export const listEmergencyTexts = (
   apiFetch<EmergencyTextsPage>(
     withQuery("/api/v1/emergency/texts", { ...filter, before }),
   );
+
+export interface EmergencyTextCount {
+  service: string;
+  outcome: EmergencyOutcome;
+  count: number;
+}
+
+export const getEmergencyTextCounts = (
+  start?: string,
+): Promise<EmergencyTextCount[]> =>
+  apiFetch<{ items: EmergencyTextCount[] }>(
+    withQuery("/api/v1/emergency/texts/counts", { start }),
+  ).then((r) => r.items);

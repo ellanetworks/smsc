@@ -16,10 +16,13 @@ const messageStatusLabels: Partial<Record<MessageStatus, string>> = {
   delegated: "At application",
 };
 
+export const messageStatusLabel = (status: MessageStatus) =>
+  messageStatusLabels[status] ?? capitalized(status);
+
 export function MessageStatusChip({ status }: { status: MessageStatus }) {
   return (
     <Chip
-      label={messageStatusLabels[status] ?? capitalized(status)}
+      label={messageStatusLabel(status)}
       color={messageStatusColors[status]}
       size="small"
     />
