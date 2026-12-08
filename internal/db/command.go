@@ -179,6 +179,7 @@ var resultCodes = []struct {
 	{"key_change", ErrKeyChange},
 	{"in_use", ErrInUse},
 	{"emergency_number", ErrEmergencyNumber},
+	{"mobile_ota", ErrMobileOTA},
 }
 
 var ErrInvalid = errors.New("invalid command")

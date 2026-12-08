@@ -121,7 +121,7 @@ func (d *DB) observe(err *error) func() {
 func failed(err error) bool {
 	return err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrDuplicate) &&
 		!errors.Is(err, ErrAlreadyExists) && !errors.Is(err, ErrNoRoute) && !errors.Is(err, ErrRouteOverlap) &&
-		!errors.Is(err, ErrEmergencyNumber) && !errors.Is(err, ErrInUse)
+		!errors.Is(err, ErrEmergencyNumber) && !errors.Is(err, ErrInUse) && !errors.Is(err, ErrMobileOTA)
 }
 
 func (d *DB) Collectors() []prometheus.Collector {

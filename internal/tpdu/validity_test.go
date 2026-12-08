@@ -84,6 +84,18 @@ func TestDecodeSubmitUserDataLimit(t *testing.T) {
 }
 
 func TestProtocolIdentifierHelpers(t *testing.T) {
+	for _, pid := range []byte{0x7c, 0x7d, 0x7e, 0x7f} {
+		if !IsOTA(pid) {
+			t.Errorf("IsOTA(0x%02x) = false", pid)
+		}
+	}
+
+	for _, pid := range []byte{0x00, 0x3f, 0x40, 0x48, 0x5f, 0x7b, 0x80, 0xff} {
+		if IsOTA(pid) {
+			t.Errorf("IsOTA(0x%02x) = true", pid)
+		}
+	}
+
 	for _, pid := range []byte{0x41, 0x44, 0x47} {
 		if !IsReplaceType(pid) {
 			t.Errorf("IsReplaceType(0x%02x) = false", pid)

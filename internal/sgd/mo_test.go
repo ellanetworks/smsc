@@ -363,6 +363,17 @@ func TestMOForwardWithoutARoute(t *testing.T) {
 	}
 }
 
+func TestMOForwardOTAToASubscriber(t *testing.T) {
+	ans := newTestHandler(&fakeStore{err: db.ErrMobileOTA}).ServeDiameter(context.Background(), nil,
+		ofrWithSubmit(t, validSubmit))
+	assertCommon(t, ans)
+
+	cause, diag := deliveryFailure(t, ans)
+	if cause != sgd.CauseInvalidSMEAddress || !bytes.Equal(diag, submitReport(t, tpdu.FailureUnspecifiedTPPID)) {
+		t.Fatalf("cause = %d, diagnostic = %x", cause, diag)
+	}
+}
+
 func TestMOForwardStoreFailure(t *testing.T) {
 	ans := newTestHandler(&fakeStore{err: errors.New("disk full")}).ServeDiameter(context.Background(), nil, ofrWithSubmit(t, validSubmit))
 	assertCommon(t, ans)

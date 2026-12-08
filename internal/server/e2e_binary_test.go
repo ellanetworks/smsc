@@ -145,7 +145,7 @@ func TestSIMDataDownloadErrorIsNotRetried(t *testing.T) {
 func TestMobileOriginatedBinaryMessageIsDelivered(t *testing.T) {
 	core, s := newSMSC(t, alice, bob)
 
-	submit := mustHex(t, "41"+"00"+"0b91"+"5155210300f2"+"7f"+"f6"+"08"+"027000"+"0011223344")
+	submit := mustHex(t, "41"+"00"+"0b91"+"5155210300f2"+"00"+"04"+"08"+"027000"+"0011223344")
 	if rc := core.submitTPDU(alice, submit); rc != diameter.ResultSuccess {
 		t.Fatalf("OFA result = %d", rc)
 	}
@@ -158,8 +158,39 @@ func TestMobileOriginatedBinaryMessageIsDelivered(t *testing.T) {
 	}
 
 	tpdu := got[0].tpdu
-	if tpdu[0] != 0x44 || !bytes.Equal(tpdu[1:9], mustHex(t, "0b915155210300f1")) || !bytes.Equal(tpdu[9:11], mustHex(t, "7ff6")) ||
+	if tpdu[0] != 0x44 || !bytes.Equal(tpdu[1:9], mustHex(t, "0b915155210300f1")) || !bytes.Equal(tpdu[9:11], mustHex(t, "0004")) ||
 		!bytes.Equal(tpdu[18:], mustHex(t, "080270000011223344")) {
 		t.Fatalf("SMS-DELIVER = %x", tpdu)
+	}
+}
+
+func TestMobileOriginatedSIMDataDownloadIsRefused(t *testing.T) {
+	core, s := newSMSC(t, alice, bob)
+
+	for _, pid := range []string{"7c", "7d", "7e", "7f"} {
+		submit := mustHex(t, "41"+"00"+"0b91"+"5155210300f2"+pid+"f6"+"08"+"027000"+"0011223344")
+
+		ans := core.do(core.request(sgd.CommandMOForwardShortMessage, sgd.ApplicationID,
+			diameter.OctetString(tgpp.AVPSCAddress, diameter.AVPFlagMandatory, tgpp.VendorID, mustTBCD(t, serviceCentreAddress)),
+			diameter.Grouped(tgpp.AVPUserIdentifier, diameter.AVPFlagMandatory, tgpp.VendorID,
+				diameter.UTF8String(diameter.AVPUserName, diameter.AVPFlagMandatory, 0, alice.imsi),
+				diameter.OctetString(tgpp.AVPMSISDN, diameter.AVPFlagMandatory, tgpp.VendorID, mustTBCD(t, alice.msisdn))),
+			diameter.OctetString(sgd.AVPSMRPUI, diameter.AVPFlagMandatory, tgpp.VendorID, submit),
+		))
+
+		if _, ok := ans.Find(diameter.AVPResultCode, 0); ok {
+			t.Fatalf("TP-PID 0x%s: OFA has a Result-Code; want the short message refused", pid)
+		}
+
+		if _, ok := ans.Find(diameter.AVPExperimentalResult, 0); !ok {
+			t.Fatalf("TP-PID 0x%s: OFA without Experimental-Result: %+v", pid, ans)
+		}
+	}
+
+	var list api.ListMessagesResponse
+	s.api(t, http.MethodGet, "/api/v1/messages", nil, &list)
+
+	if list.TotalCount != 0 || len(core.deliveredTo(bob.imsi)) != 0 {
+		t.Fatalf("messages = %d, delivered = %d; want none", list.TotalCount, len(core.deliveredTo(bob.imsi)))
 	}
 }
