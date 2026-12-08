@@ -159,6 +159,14 @@ func (h *Handler) moForwardShortMessage(ctx context.Context, req *diameter.Messa
 		return h.submitRejected(ctx, req, tpdu.FailureInvalidSMEAddress, receivedAt)
 	}
 
+	if errors.Is(err, db.ErrMobileOTA) {
+		h.Logger.WarnContext(ctx, "refused a mobile-originated short message for the device of a subscriber",
+			slog.String("originator", originator), slog.String("recipient", recipient),
+			slog.Int("protocol_identifier", int(submit.ProtocolIdentifier)))
+
+		return h.submitRejected(ctx, req, tpdu.FailureUnspecifiedTPPID, receivedAt)
+	}
+
 	if err != nil {
 		result = intake.Error
 

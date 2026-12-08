@@ -44,6 +44,7 @@ var (
 	ErrDuplicate  = errors.New("duplicate message")
 	ErrNotPending = errors.New("message is no longer pending")
 	ErrNoRoute    = errors.New("no route to the recipient")
+	ErrMobileOTA  = errors.New("a phone may not send a short message for the device of a subscriber")
 )
 
 type Address struct {
@@ -279,6 +280,10 @@ func createMessage(a *applyCtx, record messageRecord) (int64, bool, error) {
 
 	if route == nil && !ServedByHSS(m.Recipient.TypeOfNumber) {
 		return 0, false, fmt.Errorf("%w: type of number %d", ErrNoRoute, m.Recipient.TypeOfNumber)
+	}
+
+	if route == nil && m.Origin == OriginMobile && a.schema >= mobileOTASchema && tpdu.IsOTA(m.ProtocolIdentifier) {
+		return 0, false, ErrMobileOTA
 	}
 
 	if m.RejectDuplicates {

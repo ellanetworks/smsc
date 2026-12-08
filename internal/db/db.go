@@ -481,6 +481,7 @@ var migrations = []string{
 const (
 	emergencySchema   = 2
 	retireCheckSchema = 2
+	mobileOTASchema   = 2
 )
 
 type Option func(*DB)
