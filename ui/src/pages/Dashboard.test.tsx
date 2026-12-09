@@ -106,7 +106,7 @@ const serve = ({
         "/api/v1/status": () =>
           json(200, {
             result: {
-              version: "v0.1.4",
+              version: "v0.1.5",
               initialized: true,
               encryption_key: encryptionKey,
             },
