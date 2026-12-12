@@ -6,7 +6,7 @@ RUN npm ci
 COPY ui/ ./
 RUN npm run build
 
-FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS build
+FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS build
 
 ARG GIT_COMMIT
 
@@ -15,7 +15,7 @@ COPY . .
 COPY --from=ui /src/ui/dist ui/dist
 RUN go build -v -o /out/smsc -ldflags "-s -w -X github.com/ellanetworks/smsc/version.GitCommit=${GIT_COMMIT}" ./cmd/smsc
 
-FROM registry.access.redhat.com/ubi10/ubi-minimal:10.3@sha256:aebb7daff686a9f738ef94f0727a933de3280ecece334b0c235bbeffe8824332
+FROM registry.access.redhat.com/ubi10/ubi-minimal:10.3@sha256:029db6a61c7389158b92b24fd06664a8e3915bdf347bfcaf5603da12aad503e0
 
 ARG VERSION
 ARG RELEASE
