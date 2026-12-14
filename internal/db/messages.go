@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -791,36 +792,50 @@ func (f MessageFilter) where() (string, []any) {
 	return " WHERE " + strings.Join(where, " AND "), args
 }
 
+var messageScanIDs int64 = 20000
+
+func (d *DB) messageChunks(ctx context.Context, clause string, args []any, fn func(clause string, args []any) error) error {
+	var last int64
+	if err := d.reader().QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM messages`).Scan(&last); err != nil {
+		return err
+	}
+
+	for high := last; high > 0; high -= messageScanIDs {
+		if err := fn(clause+` AND id > ? AND id <= ?`, append(slices.Clone(args), high-messageScanIDs, high)); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 func (d *DB) ListMessages(ctx context.Context, f MessageFilter, page, perPage int) (_ []Message, _ int, err error) {
 	defer d.observe(&err)()
 
 	clause, args := f.where()
-
-	var total int
-	if err := d.reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM messages`+clause, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("list messages: %w", err)
-	}
-
-	rows, err := d.reader().QueryContext(ctx, `SELECT `+messageColumns("")+` FROM messages`+clause+` ORDER BY id DESC LIMIT ? OFFSET ?`,
-		append(args, perPage, (page-1)*perPage)...)
-	if err != nil {
-		return nil, 0, fmt.Errorf("list messages: %w", err)
-	}
-
-	defer func() { _ = rows.Close() }()
-
+	offset, total := (page-1)*perPage, 0
 	messages := []Message{}
 
-	for rows.Next() {
-		m, err := scanMessage(rows)
-		if err != nil {
-			return nil, 0, fmt.Errorf("list messages: %w", err)
+	if err := d.messageChunks(ctx, clause, args, func(clause string, args []any) error {
+		var n int
+		if err := d.reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM messages NOT INDEXED`+clause, args...).Scan(&n); err != nil {
+			return err
 		}
 
-		messages = append(messages, m)
-	}
+		if want := perPage - len(messages); want > 0 && total+n > offset {
+			var err error
 
-	if err := rows.Err(); err != nil {
+			messages, err = d.appendMessages(ctx, messages, `SELECT `+messageColumns("")+` FROM messages NOT INDEXED`+clause+
+				` ORDER BY id DESC LIMIT ? OFFSET ?`, append(args, want, max(0, offset-total))...)
+			if err != nil {
+				return err
+			}
+		}
+
+		total += n
+
+		return nil
+	}); err != nil {
 		return nil, 0, fmt.Errorf("list messages: %w", err)
 	}
 
@@ -838,19 +853,49 @@ func (d *DB) ListMessages(ctx context.Context, f MessageFilter, page, perPage in
 	return messages, total, nil
 }
 
-func (d *DB) CountMessages(ctx context.Context, f MessageFilter) (_ map[MessageStatus]int, err error) {
-	defer d.observe(&err)()
-
-	clause, args := f.where()
-
-	rows, err := d.reader().QueryContext(ctx, `SELECT status, COUNT(*) FROM messages`+clause+` GROUP BY status`, args...)
+func (d *DB) appendMessages(ctx context.Context, messages []Message, query string, args ...any) ([]Message, error) {
+	rows, err := d.reader().QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("count messages: %w", err)
+		return nil, err
 	}
 
 	defer func() { _ = rows.Close() }()
 
+	for rows.Next() {
+		m, err := scanMessage(rows)
+		if err != nil {
+			return nil, err
+		}
+
+		messages = append(messages, m)
+	}
+
+	return messages, rows.Err()
+}
+
+func (d *DB) CountMessages(ctx context.Context, f MessageFilter) (_ map[MessageStatus]int, err error) {
+	defer d.observe(&err)()
+
+	clause, args := f.where()
 	counts := map[MessageStatus]int{}
+
+	if err := d.messageChunks(ctx, clause, args, func(clause string, args []any) error {
+		return countStatuses(ctx, d.reader(), counts, `SELECT status, COUNT(*) FROM messages NOT INDEXED`+clause+
+			` GROUP BY status`, args...)
+	}); err != nil {
+		return nil, fmt.Errorf("count messages: %w", err)
+	}
+
+	return counts, nil
+}
+
+func countStatuses(ctx context.Context, q *sql.DB, counts map[MessageStatus]int, query string, args ...any) error {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
 		var (
@@ -859,17 +904,13 @@ func (d *DB) CountMessages(ctx context.Context, f MessageFilter) (_ map[MessageS
 		)
 
 		if err := rows.Scan(&status, &n); err != nil {
-			return nil, fmt.Errorf("count messages: %w", err)
+			return err
 		}
 
-		counts[status] = n
+		counts[status] += n
 	}
 
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("count messages: %w", err)
-	}
-
-	return counts, nil
+	return rows.Err()
 }
 
 func (d *DB) DueRecipients(ctx context.Context, now time.Time, limit int, skip func(msisdn string) bool) (

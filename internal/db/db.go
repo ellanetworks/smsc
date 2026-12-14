@@ -528,6 +528,8 @@ func Open(ctx context.Context, path string, opts ...Option) (*DB, error) {
 
 const dsnParams = "_foreign_keys=on&_journal_mode=WAL&_busy_timeout=5000&_stmt_cache_size=64"
 
+const walSizeLimit = 32 << 20
+
 func (d *DB) openConns(ctx context.Context) error {
 	writer, err := sql.Open("sqlite3", "file:"+d.path+"?"+dsnParams+"&_txlock=immediate")
 	if err != nil {
@@ -543,6 +545,11 @@ func (d *DB) openConns(ctx context.Context) error {
 	}
 
 	if _, err := writer.ExecContext(ctx, "PRAGMA temp_store = MEMORY"); err != nil {
+		_ = writer.Close()
+		return fmt.Errorf("open database: %w", err)
+	}
+
+	if _, err := writer.ExecContext(ctx, fmt.Sprintf("PRAGMA journal_size_limit = %d", walSizeLimit)); err != nil {
 		_ = writer.Close()
 		return fmt.Errorf("open database: %w", err)
 	}
