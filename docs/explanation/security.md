@@ -44,6 +44,14 @@ Messages carry personal content. Reading it is a permission of its own: a Read O
 
 Ella SMSC serves the UI and the API over plain HTTP unless it is given a certificate in `api.tls` (see the [configuration file](../reference/config_file.md)). Use HTTPS whenever the UI or the API is reachable over a network you do not control.
 
+## Post-Quantum
+
+Ella SMSC supports post-quantum key exchanges:
+
+- **API and UI**: TLS 1.3 uses the hybrid X25519MLKEM768 key exchange when the client supports it.
+- **SMPP**: TLS 1.3 uses the hybrid X25519MLKEM768 key exchange when the ESME supports it.
+- **High availability**: inter-node TLS always uses the hybrid X25519MLKEM768 key exchange.
+
 ## Diameter peers
 
 Ella SMSC accepts any Diameter peer that connects and supports S6c or SGd, and its Diameter connections are not encrypted. Keep its Diameter address on a network that only the core network can reach.
