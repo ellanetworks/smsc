@@ -3,10 +3,14 @@ package db
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"time"
 )
 
-const walCheckpointPages = 10000
+const (
+	walCheckpointPages = 10000
+	walRestartWait     = 100 * time.Millisecond
+)
 
 var checkpointInterval = time.Second
 
@@ -55,8 +59,36 @@ func (c *checkpointer) run(ctx context.Context, writer *sql.DB) {
 			continue
 		}
 
-		_, _ = checkpoint(ctx, writer)
+		_ = restart(ctx, writer)
 	}
+}
+
+func restart(ctx context.Context, writer *sql.DB) error {
+	conn, err := writer.Conn(ctx)
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = conn.Close() }()
+
+	var wait int
+	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&wait); err != nil {
+		return err
+	}
+
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d", walRestartWait.Milliseconds())); err != nil {
+		return err
+	}
+
+	var busy, frames, done int
+
+	err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(RESTART)").Scan(&busy, &frames, &done)
+
+	if _, resetErr := conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA busy_timeout = %d", wait)); resetErr != nil {
+		return resetErr
+	}
+
+	return err
 }
 
 func checkpoint(ctx context.Context, conn *sql.DB) (int, error) {

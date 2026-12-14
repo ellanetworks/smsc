@@ -510,6 +510,7 @@ func TestStateSurvivesReopening(t *testing.T) {
 
 var (
 	limitClause = regexp.MustCompile(`(?is)ORDER BY\s+([^;]*?)\s+LIMIT\b`)
+	limitWord   = regexp.MustCompile(`(?i)\bLIMIT\b`)
 	uniqueLast  = regexp.MustCompile(`(?i)^(\w+\.)?id(\s+(ASC|DESC))?$`)
 )
 
@@ -538,12 +539,17 @@ func TestBoundedQueriesHaveATotalOrder(t *testing.T) {
 			}
 
 			s, err := strconv.Unquote(lit.Value)
-			if err != nil || !strings.Contains(strings.ToUpper(s), "LIMIT") {
+			if err != nil {
+				return true
+			}
+
+			limits := len(limitWord.FindAllString(s, -1))
+			if limits == 0 {
 				return true
 			}
 
 			matches := limitClause.FindAllStringSubmatch(s, -1)
-			if len(matches) != strings.Count(strings.ToUpper(s), "LIMIT") {
+			if len(matches) != limits {
 				t.Errorf("%s: a LIMIT without an ORDER BY", fset.Position(lit.Pos()))
 				return true
 			}
