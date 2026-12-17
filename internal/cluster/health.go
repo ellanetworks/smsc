@@ -46,6 +46,19 @@ func newHealth(n *Node) *health {
 }
 
 func (h *health) track(ctx context.Context, r *raft.Raft) {
+	ch := make(chan raft.Observation, 64)
+	observer := raft.NewObserver(ch, false, func(o *raft.Observation) bool {
+		switch o.Data.(type) {
+		case raft.FailedHeartbeatObservation, raft.ResumedHeartbeatObservation, raft.PeerObservation:
+			return true
+		}
+
+		return false
+	})
+
+	r.RegisterObserver(observer)
+	defer r.DeregisterObserver(observer)
+
 	now := h.n.cfg.Now()
 	peers := map[raft.ServerID]*peerState{}
 
@@ -60,19 +73,6 @@ func (h *health) track(ctx context.Context, r *raft.Raft) {
 	h.mu.Lock()
 	h.peers = peers
 	h.mu.Unlock()
-
-	ch := make(chan raft.Observation, 64)
-	observer := raft.NewObserver(ch, false, func(o *raft.Observation) bool {
-		switch o.Data.(type) {
-		case raft.FailedHeartbeatObservation, raft.ResumedHeartbeatObservation, raft.PeerObservation:
-			return true
-		}
-
-		return false
-	})
-
-	r.RegisterObserver(observer)
-	defer r.DeregisterObserver(observer)
 
 	defer func() {
 		h.mu.Lock()
@@ -500,6 +500,11 @@ func (n *Node) maintain() {
 }
 
 func (n *Node) updateSelf() {
+	if !n.joinMu.TryLock() {
+		return
+	}
+	defer n.joinMu.Unlock()
+
 	r, _ := n.current()
 	if r == nil || n.peers == nil {
 		return
