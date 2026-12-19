@@ -21,7 +21,7 @@ type checkpointer struct {
 }
 
 func startCheckpointer(ctx context.Context, path string, writer *sql.DB) (*checkpointer, error) {
-	conn, err := sql.Open("sqlite3", "file:"+path+"?"+dsnParams)
+	conn, err := sql.Open(driverName, "file:"+path+"?"+dsnParams+stmtCacheParam)
 	if err != nil {
 		return nil, err
 	}

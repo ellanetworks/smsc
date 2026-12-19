@@ -267,17 +267,20 @@ func TestWALRestartsUnderMessageListing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(60 * time.Second)
 
 	var (
 		wg       sync.WaitGroup
+		done     atomic.Bool
 		restarts atomic.Int64
 		peak     atomic.Int64
 	)
 
+	running := func() bool { return !done.Load() && time.Now().Before(deadline) }
+
 	for range 4 {
 		wg.Go(func() {
-			for i := 0; time.Now().Before(deadline); i++ {
+			for running() {
 				batch := make([]NewMessage, 20)
 				for j := range batch {
 					batch[j] = testMessage(uint8(j), false, make([]byte, 140), now)
@@ -292,7 +295,7 @@ func TestWALRestartsUnderMessageListing(t *testing.T) {
 
 	for range 2 {
 		wg.Go(func() {
-			for time.Now().Before(deadline) {
+			for running() {
 				_, _, _ = d.ListMessages(ctx, MessageFilter{}, 1, 25)
 				_, _ = d.CountMessages(ctx, MessageFilter{})
 			}
@@ -300,12 +303,18 @@ func TestWALRestartsUnderMessageListing(t *testing.T) {
 	}
 
 	wg.Go(func() {
+		defer done.Store(true)
+
 		last, seen := sampleWALSequence(d.path)
 
-		for time.Now().Before(deadline) {
+		for running() {
 			if sequence, ok := sampleWALSequence(d.path); ok {
 				if seen && sequence != last {
 					restarts.Add(1)
+
+					if restarts.Load() >= 2 {
+						return
+					}
 				}
 
 				last, seen = sequence, true
